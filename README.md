@@ -1,12 +1,16 @@
-# slofox
+<h1><img src="assets/studio/slofox-logo.svg" width="90" alt="Jati and Oli"> Slofox</h1>
 
 A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
 Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
 OBS records the app window and the two audio channels.
 
-![Studio with her top following the upper bust contours](docs/studio-preview-2026-10-24-upper-bust-neckline.png)
+![Studio with the framed Slofox logo](docs/studio-preview-2026-11-28-host-logo.png)
 
 ## Prototype
+
+The framed host logo in the studio uses a PNG exported from the same SVG as
+the README logo. To regenerate the studio texture, run
+`inkscape assets/studio/slofox-logo.svg --export-width=960 --export-background='#26221e' --export-background-opacity=1 --export-filename=assets/studio/slofox-logo.png`.
 
 - Physical studio signs show "AI Talks with Jati & Oli", the configurable subtitle
   "An AI and a human talk about AI and humans", a glowing red "On Air" sign,
@@ -139,7 +143,7 @@ For a close comparison without audio capture:
 cargo run --locked -- --demo --clean --portrait-preview
 ```
 
-![Portrait view with raised bust coverage and unchanged side and back neckline](docs/portrait-preview-2026-10-24-upper-bust-neckline.png)
+![Portrait view with Jati and Oli and their Slofox logo](docs/portrait-preview-2026-11-28-host-logo.png)
 
 Set the wall subtitle and calendar date with startup options, for example:
 

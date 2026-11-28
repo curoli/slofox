@@ -73,6 +73,14 @@ fn broadcast_graphics(
     let backing = matte(materials, Color::srgb_u8(38, 34, 30));
     let signs = [
         Sign {
+            name: "slofox-logo",
+            label: "Slofox · Jati and Oli".into(),
+            image: sign_image(include_bytes!("../../assets/studio/slofox-logo.png")),
+            position: Vec3::new(0.0, 1.94, -1.57),
+            size: Vec2::new(0.96, 0.64),
+            glowing: false,
+        },
+        Sign {
             name: "titles",
             label: settings.title_label(),
             image: settings.title_image(),
@@ -460,6 +468,7 @@ mod tests {
             "On Air",
             "OKTOBER\nSamstag\n17\n2026",
             "Powered by Slofox",
+            "Slofox · Jati and Oli",
         ] {
             assert!(
                 labels.iter().any(|text| text == expected),
@@ -495,7 +504,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(faces.len(), 4);
+        assert_eq!(faces.len(), 5);
         for (name, mesh, material, parent, transform) in faces {
             assert!(world.get::<SetPiece>(parent).is_some());
             let root = world.get::<Transform>(parent).unwrap();
@@ -553,7 +562,7 @@ mod tests {
                 assert!(material.emissive.red > 1.0);
             }
         }
-        assert_eq!(world.resource::<Assets<Image>>().len(), 4);
+        assert_eq!(world.resource::<Assets<Image>>().len(), 5);
         for transform in world.query::<&Transform>().iter(world) {
             assert!(transform.translation.is_finite());
             assert!(transform.scale.is_finite());

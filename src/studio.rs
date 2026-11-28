@@ -1,4 +1,4 @@
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::PI;
 use std::sync::OnceLock;
 
 use bevy::{
@@ -898,28 +898,6 @@ pub fn setup(
             Transform::from_xyz(side * 0.76, 1.0, -0.29).with_scale(Vec3::new(0.64, 0.95, 0.13)),
         );
     }
-    let ring = meshes.add(Torus::new(0.37, 0.40).mesh());
-    object(
-        &mut commands,
-        None,
-        &ring,
-        &gold,
-        Transform::from_xyz(0.0, 1.94, -1.60).with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-    );
-    for column in -3_i32..=3 {
-        object(
-            &mut commands,
-            None,
-            &geometry.cube,
-            &teal,
-            Transform::from_xyz(column as f32 * 0.07, 1.94, -1.54).with_scale(Vec3::new(
-                0.027,
-                0.10 + (3 - column.abs()) as f32 * 0.06,
-                0.025,
-            )),
-        );
-    }
-
     let tabletop = meshes.add(desk::tabletop());
     let apron = meshes.add(desk::apron());
     object(&mut commands, None, &tabletop, &wood, Transform::default());
