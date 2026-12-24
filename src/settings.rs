@@ -40,14 +40,16 @@ pub(crate) enum Field {
     MouthMode,
     AutoCamera,
     Portrait,
+    Christmas,
     Diagnostics,
     Camera,
 }
 
 impl Field {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Subtitle,
         Self::Date,
+        Self::Christmas,
         Self::ChatGain,
         Self::MicGain,
         Self::Threshold,
@@ -79,6 +81,7 @@ impl Field {
             Self::MouthMode => "Mouth animation",
             Self::AutoCamera => "Automatic camera",
             Self::Portrait => "Portrait framing",
+            Self::Christmas => "Christmas decorations",
             Self::Diagnostics => "Diagnostic overlay",
             Self::Camera => "Camera angle",
         }
@@ -123,6 +126,7 @@ impl Field {
             Self::Camera => ["Front", "Left", "Right"][session.camera].into(),
             Self::AutoCamera => on_off(session.auto_camera),
             Self::Portrait => on_off(options.portrait_preview),
+            Self::Christmas => on_off(options.christmas),
             Self::Diagnostics => on_off(session.overlay),
         }
     }
@@ -201,6 +205,7 @@ impl Field {
             }
             Self::AutoCamera => session.auto_camera = !session.auto_camera,
             Self::Portrait => session.options.portrait_preview = !session.options.portrait_preview,
+            Self::Christmas => session.options.christmas = !session.options.christmas,
             Self::Diagnostics => session.overlay = !session.overlay,
             Self::AudioDiagnostics => {
                 session.options.audio_diagnostics = !session.options.audio_diagnostics
@@ -271,13 +276,13 @@ pub(crate) fn setup(mut commands: Commands) {
             panel.spawn((text_label("Click or use Tab. Enter applies/toggles; Escape cancels; wheel scrolls.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
             for field in Field::ALL {
                 panel.spawn(Node {
-                    display: Display::Flex, height: px(30), flex_shrink: 0.0,
+                    display: Display::Flex, height: px(28), flex_shrink: 0.0,
                     align_items: AlignItems::Center, column_gap: px(8),
                     ..default()
                 }).with_children(|row| {
                     row.spawn((text_label(field.label(), 15.0), Node { width: percent(40), height: px(23), flex_shrink: 0.0, ..default() }));
                     row.spawn((field, Button, Node {
-                        flex_grow: 1.0, min_width: px(0), height: px(26), ..button_style()
+                        flex_grow: 1.0, min_width: px(0), height: px(24), ..button_style()
                     }, BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|button| {
                         button.spawn((ValueLabel(field), text_label("", 15.0)));
                     });

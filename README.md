@@ -6,6 +6,28 @@ OBS records the app window and the two audio channels.
 
 ![Studio with the framed Slofox logo](docs/studio-preview-2026-11-28-host-logo.png)
 
+## Christmas studio (optional)
+
+In **F2 Settings**, click **Christmas decorations** to switch on a festive
+studio immediately, or launch with `--christmas`:
+
+```sh
+./target/release/slofox --demo --clean --christmas
+```
+
+A star-topped fir with ornaments and warmer lights replaces the floor plant,
+with ribboned gifts underneath; an Advent wreath with four candles sits on
+the bookshelf. Warm strings flank the title sign, the two pictures show a
+snowy forest and cabin, and a plate of Christmas biscuits replaces the
+ordinary desk accessories. Turn the switch off to restore the normal set.
+The theme defaults to off, is session-only (not part of **Save tuning**),
+and requires no extra assets, network, audio device or recording setup.
+Close the menu before recording, as usual.
+
+![Front camera with the Christmas studio](docs/studio-preview-2026-12-24-christmas.png)
+
+![Portrait view with winter pictures and lights](docs/portrait-preview-2026-12-24-christmas.png)
+
 ## Prototype
 
 The framed host logo in the studio uses a PNG exported from the same SVG as

@@ -228,6 +228,9 @@ pub(super) fn setup(
 
     for side in [-1.0, 1.0] {
         let picture = group(commands, "picture", Vec3::new(side * 1.55, 2.24, -1.58));
+        commands
+            .entity(picture)
+            .insert(super::christmas::SeasonalVisibility::Normal);
         block(
             commands,
             geometry,
@@ -330,6 +333,9 @@ pub(super) fn setup(
     }
 
     let plant = group(commands, "floor-plant", Vec3::new(2.75, 0.0, -0.55));
+    commands
+        .entity(plant)
+        .insert(super::christmas::SeasonalVisibility::Normal);
     object(
         commands,
         Some(plant),
@@ -379,6 +385,9 @@ pub(super) fn setup(
         "desk-accessories",
         Vec3::new(0.0, DESK_SURFACE_Y, 0.0),
     );
+    commands
+        .entity(desktop)
+        .insert(super::christmas::SeasonalVisibility::Normal);
     block(
         commands,
         geometry,
