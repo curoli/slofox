@@ -1,5 +1,9 @@
 use bevy::{
-    input::{ButtonState, keyboard::KeyboardInput},
+    input::{
+        ButtonState,
+        keyboard::KeyboardInput,
+        mouse::{MouseScrollUnit, MouseWheel},
+    },
     prelude::*,
 };
 use clap::Parser;
@@ -193,6 +197,8 @@ fn on_off(value: bool) -> String {
 #[derive(Component)]
 pub(crate) struct Panel;
 #[derive(Component)]
+pub(crate) struct MenuBody;
+#[derive(Component)]
 pub(crate) struct ValueLabel(Field);
 #[derive(Component)]
 pub(crate) struct Status;
@@ -229,32 +235,33 @@ pub(crate) fn setup(mut commands: Commands) {
         BackgroundColor(Color::srgba(0.01, 0.02, 0.03, 0.88)),
     )).with_children(|root| {
         root.spawn((
+            MenuBody,
             Node {
-                width: px(720), max_width: percent(96), padding: UiRect::all(px(14)),
+                width: px(840), max_width: percent(96), max_height: percent(96), overflow: Overflow::scroll_y(), padding: UiRect::all(px(14)),
                 flex_direction: FlexDirection::Column, row_gap: px(3),
                 ..default()
             },
             BackgroundColor(Color::srgb_u8(30, 45, 59)),
         )).with_children(|panel| {
-            panel.spawn(text_label("SLOFOX SETTINGS", 23.0));
-            panel.spawn(text_label("Click a value or use Tab to move. Enter applies or toggles; Escape cancels.", 13.0));
+            panel.spawn((text_label("SLOFOX SETTINGS", 23.0), Node { height: px(32), flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Click a value or use Tab to move. Enter applies or toggles; Escape cancels.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
             for field in Field::ALL {
                 panel.spawn(Node {
-                    display: Display::Flex, min_height: px(28),
+                    display: Display::Flex, height: px(32), flex_shrink: 0.0,
                     align_items: AlignItems::Center, column_gap: px(8),
                     ..default()
                 }).with_children(|row| {
-                    row.spawn((text_label(field.label(), 15.0), Node { width: px(225), flex_shrink: 0.0, ..default() }));
+                    row.spawn((text_label(field.label(), 15.0), Node { width: percent(36), height: px(23), flex_shrink: 0.0, ..default() }));
                     row.spawn((field, Button, Node {
-                        flex_grow: 1.0, min_width: px(0), ..button_style()
+                        flex_grow: 1.0, min_width: px(0), height: px(28), ..button_style()
                     }, BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|button| {
                         button.spawn((ValueLabel(field), text_label("", 15.0)));
                     });
                 });
             }
-            panel.spawn((Status, text_label("", 13.0)));
-            panel.spawn(text_label("Audio sources, routing, formant normalization and demo mode are startup settings.", 13.0));
-            panel.spawn(Node { column_gap: px(10), ..default() }).with_children(|row| {
+            panel.spawn((Status, text_label("", 13.0), Node { height: px(23), flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Audio sources, routing, formant normalization and demo mode are startup settings.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
+            panel.spawn(Node { column_gap: px(10), height: px(32), flex_shrink: 0.0, ..default() }).with_children(|row| {
                 row.spawn((Save, Button, button_style(), BackgroundColor(Color::srgb_u8(38, 101, 84)))).with_children(|b| { b.spawn(text_label("Apply edit", 15.0)); });
                 row.spawn((Close, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Close settings (F2)", 15.0)); });
             });
@@ -433,6 +440,36 @@ pub(crate) fn interact(
                     }
                 }
             }
+        }
+    }
+}
+
+/// Keep the final action buttons reachable even when the studio window is small.
+pub(crate) fn scroll_menu(
+    menu: Res<Menu>,
+    mut wheel: MessageReader<MouseWheel>,
+    mut panels: Query<(&mut ScrollPosition, &ComputedNode), With<MenuBody>>,
+) {
+    let delta: f32 = wheel
+        .read()
+        .map(|event| {
+            -event.y
+                * if event.unit == MouseScrollUnit::Line {
+                    36.0
+                } else {
+                    1.0
+                }
+        })
+        .sum();
+    for (mut position, node) in &mut panels {
+        let max = ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);
+        let y = if menu.open {
+            (position.y + delta).clamp(0.0, max)
+        } else {
+            0.0
+        };
+        if position.y != y {
+            position.y = y;
         }
     }
 }

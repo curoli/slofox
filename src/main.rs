@@ -167,6 +167,7 @@ fn main() -> ExitCode {
             (
                 controls,
                 settings::interact,
+                settings::scroll_menu,
                 settings::refresh,
                 studio::refresh_signs,
                 update_audio,

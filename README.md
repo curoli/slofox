@@ -255,7 +255,8 @@ type a replacement and press **Enter** or **Apply edit**. Use **Tab** /
 today's local date; an empty subtitle hides the subtitle. Invalid entries are
 not applied: the menu uses the same validation as the command line.
 Click the camera, mouth mode, auto-camera, portrait or diagnostics toggle to
-change it immediately. Close the menu before recording: it is drawn on the
+change it immediately. In a smaller window, scroll the menu with the mouse
+wheel to reach the action buttons, or enlarge the window. Close the menu before recording: it is drawn on the
 studio window and is hidden by default. **Escape** cancels a pending edit;
 closing the menu does not undo previously applied settings.
 
