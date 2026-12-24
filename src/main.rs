@@ -1,5 +1,7 @@
+mod recording_ui;
 mod settings;
 mod studio;
+mod tuning;
 
 use std::{
     process::ExitCode,
@@ -14,7 +16,7 @@ use bevy::{
     window::WindowResolution,
     winit::WinitSettings,
 };
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
 use slofox::{
     audio::{self, Capture, Envelope, Features, Reader, ShapeSource, SpeechPose},
     config::{MouthMode, Options},
@@ -36,17 +38,38 @@ struct Session {
     camera: usize,
     auto_camera: bool,
     screenshot_taken: bool,
+    managed_chat_ready: bool,
+    active_formant_scales: [f32; 2],
 }
 
 #[derive(Component)]
 struct DiagnosticsOverlay;
 
+fn legacy_audio_args(matches: &clap::ArgMatches) -> bool {
+    [
+        "browser",
+        "microphone",
+        "route_browser_tab",
+        "browser_application",
+    ]
+    .iter()
+    .any(|key| matches.value_source(key) == Some(ValueSource::CommandLine))
+}
+
 fn main() -> ExitCode {
-    let options = Options::parse();
+    let matches = Options::command().get_matches();
+    let mut options = Options::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let legacy = legacy_audio_args(&matches);
+    // List devices and explicit CLI automation have unchanged command semantics.
+    if !options.list_devices && !options.demo && !legacy {
+        if let Err(error) = tuning::load_defaults(&matches, &mut options) {
+            eprintln!("Saved tuning ignored: {error}");
+        }
+    }
     let mut captures = Vec::new();
     let mut readers = Vec::new();
     let mut router = None;
-    if options.list_devices || !options.demo {
+    if options.list_devices || (!options.demo && legacy) {
         if !cfg!(target_os = "linux") {
             eprintln!("Live audio currently uses Linux PipeWire. Use --demo on other platforms.");
             return ExitCode::FAILURE;
@@ -134,6 +157,10 @@ fn main() -> ExitCode {
     let session = Session {
         overlay: !options.clean,
         auto_camera: options.auto_camera,
+        active_formant_scales: [
+            options.browser_formant_scale,
+            options.microphone_formant_scale,
+        ],
         options,
         readers,
         envelopes: Default::default(),
@@ -143,11 +170,13 @@ fn main() -> ExitCode {
         started: Instant::now(),
         camera: 0,
         screenshot_taken: false,
+        managed_chat_ready: legacy,
     };
     let exit = App::new()
         .insert_resource(ClearColor(Color::srgb_u8(21, 31, 49)))
         .insert_resource(session)
         .init_resource::<settings::Menu>()
+        .insert_resource(recording_ui::RecordingUi::new(legacy))
         .insert_resource(signs)
         .insert_resource(WinitSettings::continuous())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -161,16 +190,28 @@ fn main() -> ExitCode {
         }))
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
         .add_systems(First, pace_frames)
-        .add_systems(Startup, (studio::setup, setup_overlay, settings::setup))
+        .add_systems(
+            Startup,
+            (
+                studio::setup,
+                setup_overlay,
+                settings::setup,
+                recording_ui::setup,
+            ),
+        )
         .add_systems(
             Update,
             (
                 controls,
                 settings::interact,
                 settings::scroll_menu,
+                recording_ui::interact,
+                recording_ui::scroll,
+                recording_ui::poll,
                 settings::refresh,
                 studio::refresh_signs,
                 update_audio,
+                recording_ui::refresh,
                 animate_hosts,
                 animate_parts,
                 move_camera,
@@ -222,7 +263,7 @@ fn controls(
     menu: Res<settings::Menu>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if menu.open {
+    if menu.open || menu.recording_open {
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {
@@ -261,19 +302,32 @@ fn update_audio(time: Res<Time>, mut session: ResMut<Session>) {
                 formants: Some(Formants { first, second }),
                 spectral: None,
             }
+        } else if index == 0 && !session.managed_chat_ready && !session.readers.is_empty() {
+            session.statuses[index] = "waiting for selected playback route".into();
+            Features::default()
+        } else if let Some(reader) = session.readers.get_mut(index) {
+            let status = reader.signal.status(now);
+            let features = reader.features(now);
+            session.statuses[index] = status;
+            features
         } else {
-            session.statuses[index] = session.readers[index].signal.status(now);
-            session.readers[index].features(now)
+            session.statuses[index] = "not prepared (F3)".into();
+            Features::default()
         };
         let gain = if index == 0 {
             session.options.browser_gain
         } else {
             session.options.microphone_gain
         };
-        let scale = if index == 0 {
-            session.options.browser_formant_scale
+        // The analyzer's scale is fixed for the lifetime of a capture. Keep
+        // mouth mapping on the same captured configuration until next Prepare.
+        let scale = if session.options.demo {
+            [
+                session.options.browser_formant_scale,
+                session.options.microphone_formant_scale,
+            ][index]
         } else {
-            session.options.microphone_formant_scale
+            session.active_formant_scales[index]
         };
         if session.options.mouth_mode == MouthMode::Volume {
             features.formants = None;
@@ -504,7 +558,7 @@ fn overlay(
             "SLOFOX  /  TALK SHOW STUDIO                         {fps:.0} fps\n\
              1  ChatGPT    RMS {:.3}    mouth {:3.0}%    {}\n\
              2  Microphone RMS {:.3}    mouth {:3.0}%    {}\n\
-             F2  settings    H  hide panel    1/2/3  camera    A  auto camera    Esc  quit",
+             F2  settings    F3  recording    H  hide panel    1/2/3  camera    A  auto camera    Esc  quit",
             session.levels[0],
             session.poses[0].jaw_open * 100.0,
             session.statuses[0],
@@ -531,5 +585,31 @@ fn finish(mut commands: Commands, mut session: ResMut<Session>, mut exit: Messag
         .is_some_and(|seconds| elapsed >= seconds)
     {
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    #[test]
+    fn bare_launch_and_tuning_are_idle_legacy_sources_explicit() {
+        assert!(!legacy_audio_args(
+            &Options::command().get_matches_from(["slofox"])
+        ));
+        assert!(!legacy_audio_args(&Options::command().get_matches_from([
+            "slofox",
+            "--browser-gain",
+            "5"
+        ])));
+        for flag in [
+            "--browser",
+            "--microphone",
+            "--route-browser-tab",
+            "--browser-application",
+        ] {
+            assert!(legacy_audio_args(
+                &Options::command().get_matches_from(["slofox", flag, "explicit"])
+            ));
+        }
     }
 }
