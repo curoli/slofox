@@ -6,6 +6,36 @@ use super::{DESK_SURFACE_Y, Geometry, matte, object};
 #[derive(Component)]
 struct SetPiece;
 
+#[derive(Component)]
+pub(crate) enum DynamicSign {
+    Title(Handle<Image>),
+    Calendar(Handle<Image>),
+}
+
+pub(crate) fn refresh_signs(
+    signs: Res<StudioSigns>,
+    mut images: ResMut<Assets<Image>>,
+    mut entities: Query<(&DynamicSign, &mut Name)>,
+) {
+    if !signs.is_changed() {
+        return;
+    }
+    for (sign, mut name) in &mut entities {
+        let (handle, image, label) = match sign {
+            DynamicSign::Title(handle) => (handle, signs.title_image(), signs.title_label()),
+            DynamicSign::Calendar(handle) => (
+                handle,
+                signs.calendar_image(),
+                signs.calendar_lines().join("\n"),
+            ),
+        };
+        if let Some(mut texture) = images.get_mut(handle) {
+            *texture = image;
+        }
+        *name = Name::new(label);
+    }
+}
+
 fn rod_transform(start: Vec3, end: Vec3, radius: f32) -> Transform {
     let direction = end - start;
     Transform::from_translation((start + end) * 0.5)
@@ -136,7 +166,7 @@ fn broadcast_graphics(
             } else {
                 LinearRgba::BLACK
             },
-            emissive_texture: sign.glowing.then_some(texture),
+            emissive_texture: sign.glowing.then_some(texture.clone()),
             unlit: !sign.glowing,
             perceptual_roughness: 0.8,
             ..default()
@@ -150,6 +180,17 @@ fn broadcast_graphics(
             Transform::from_xyz(0.0, 0.0, 0.031),
         );
         commands.entity(entity).insert(Name::new(sign.label));
+        match sign.name {
+            "titles" => {
+                commands.entity(entity).insert(DynamicSign::Title(texture));
+            }
+            "calendar" => {
+                commands
+                    .entity(entity)
+                    .insert(DynamicSign::Calendar(texture));
+            }
+            _ => {}
+        }
         if sign.glowing {
             commands.spawn((
                 PointLight {
@@ -441,6 +482,69 @@ mod tests {
             assert!(transform.transform_point(Vec3::NEG_Y * 0.5).distance(start) < 0.00001);
             assert!(transform.transform_point(Vec3::Y * 0.5).distance(end) < 0.00001);
         }
+    }
+
+    #[test]
+    fn editing_signs_replaces_existing_textures_and_labels() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<StudioSigns>()
+            .add_systems(Update, refresh_signs);
+        let signs = app.world().resource::<StudioSigns>().clone();
+        let title = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(signs.title_image());
+        let calendar = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(signs.calendar_image());
+        let original_title = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&title)
+            .unwrap()
+            .data
+            .clone();
+        let original_calendar = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&calendar)
+            .unwrap()
+            .data
+            .clone();
+        let title_entity = app
+            .world_mut()
+            .spawn((
+                DynamicSign::Title(title.clone()),
+                Name::new(signs.title_label()),
+            ))
+            .id();
+        let calendar_entity = app
+            .world_mut()
+            .spawn((
+                DynamicSign::Calendar(calendar.clone()),
+                Name::new(signs.calendar_lines().join("\n")),
+            ))
+            .id();
+        app.update();
+        {
+            let mut updated = app.world_mut().resource_mut::<StudioSigns>();
+            updated.subtitle = "New episode".into();
+            updated.date = chrono::NaiveDate::from_ymd_opt(2027, 1, 15).unwrap();
+        }
+        app.update();
+        let images = app.world().resource::<Assets<Image>>();
+        assert_ne!(images.get(&title).unwrap().data, original_title);
+        assert_ne!(images.get(&calendar).unwrap().data, original_calendar);
+        assert_eq!(
+            app.world().get::<Name>(title_entity).unwrap().as_str(),
+            "AI Talks with Jati & Oli\nNew episode"
+        );
+        assert_eq!(
+            app.world().get::<Name>(calendar_entity).unwrap().as_str(),
+            "JANUAR\nFreitag\n15\n2027"
+        );
     }
 
     #[test]
