@@ -11,6 +11,7 @@ use bevy::{
 mod attention;
 mod body;
 mod decor;
+pub(crate) use decor::refresh_signs;
 mod desk;
 pub mod gestures;
 mod portrait;

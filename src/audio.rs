@@ -285,7 +285,6 @@ impl Signal {
 pub struct Reader {
     pub signal: Signal,
     delay: Duration,
-    latest: Option<Packet>,
 }
 
 impl Reader {
@@ -293,8 +292,12 @@ impl Reader {
         Self {
             signal,
             delay: Duration::from_millis(delay_ms),
-            latest: None,
         }
+    }
+
+    /// Change animation delay using the existing bounded packet history.
+    pub fn set_delay_ms(&mut self, delay_ms: u64) {
+        self.delay = Duration::from_millis(delay_ms.min(2000));
     }
 
     pub fn sample(&mut self, now: Instant) -> f32 {
@@ -303,15 +306,12 @@ impl Reader {
 
     pub fn features(&mut self, now: Instant) -> Features {
         let target = now.checked_sub(self.delay).unwrap_or(now);
-        let mut state = self.signal.state.lock().unwrap();
-        while state
+        let state = self.signal.state.lock().unwrap();
+        state
             .packets
-            .front()
-            .is_some_and(|packet| packet.time <= target)
-        {
-            self.latest = state.packets.pop_front();
-        }
-        self.latest
+            .iter()
+            .rev()
+            .find(|packet| packet.time <= target)
             .filter(|packet| {
                 target.saturating_duration_since(packet.time) < Duration::from_millis(250)
             })
@@ -490,6 +490,21 @@ mod tests {
         assert_eq!(reader.sample(now), 0.0);
         assert_eq!(reader.sample(now + Duration::from_millis(100)), 0.2);
         assert_eq!(reader.sample(now + Duration::from_millis(400)), 0.0);
+    }
+
+    #[test]
+    fn changing_delay_can_reuse_recent_history() {
+        let signal = Signal::default();
+        let now = Instant::now();
+        signal.push(0.2, now);
+        signal.push(0.4, now + Duration::from_millis(100));
+        let mut reader = Reader::new(signal, 0);
+        let later = now + Duration::from_millis(100);
+        assert_eq!(reader.sample(later), 0.4);
+        reader.set_delay_ms(100);
+        assert_eq!(reader.sample(later), 0.2);
+        reader.set_delay_ms(0);
+        assert_eq!(reader.sample(later), 0.4);
     }
 
     #[test]

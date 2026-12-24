@@ -153,8 +153,8 @@ cargo run --locked -- --demo --subtitle "Sonderausgabe: Iris hat Geburtstag" --c
 
 Omit `--calendar-date` to use today's local date, including when recording live
 audio. Dates must be valid `YYYY-MM-DD` values. Use `--subtitle ""` for no subtitle.
-The date is selected once at startup, not changed during a recording. Long
-subtitles are automatically scaled to fit the physical sign.
+The date defaults to startup, and both date and subtitle can be changed
+through the in-app settings menu. Long subtitles are automatically scaled to fit the physical sign.
 
 Title and calendar textures are generated directly in Rust at startup using
 the bundled DejaVu Sans Bold font (see `assets/studio/FONT-LICENSE.txt`);
@@ -240,12 +240,30 @@ restart the app. Capture failures appear in diagnostics and the terminal.
 
 | Key | Action |
 | --- | --- |
+| F2 | Open/close the settings menu |
 | H | Show/hide the diagnostic overlay |
 | 1 | Front camera |
 | 2 | Camera from the left |
 | 3 | Camera from the right |
 | A | Enable/disable automatic camera changes every 14 seconds |
-| Esc | Quit |
+| Esc | Cancel the active menu edit, close settings, or quit when settings are closed |
+
+Press **F2** to open the settings menu, including while using `--clean`.
+Click a subtitle, date, gain, RMS threshold, mouth delay or frame-rate value,
+type a replacement and press **Enter** or **Apply edit**. Use **Tab** /
+**Shift+Tab** to move between values and **Enter** to operate toggles. An empty date uses
+today's local date; an empty subtitle hides the subtitle. Invalid entries are
+not applied: the menu uses the same validation as the command line.
+Click the camera, mouth mode, auto-camera, portrait or diagnostics toggle to
+change it immediately. In a smaller window, scroll the menu with the mouse
+wheel to reach the action buttons, or enlarge the window. Close the menu before recording: it is drawn on the
+studio window and is hidden by default. **Escape** cancels a pending edit;
+closing the menu does not undo previously applied settings.
+
+Changes take effect in the current session, not in command-line defaults or
+a configuration file. Device selection, automatic routing, formant normalization,
+terminal audio diagnostics and demo mode still require startup options;
+the menu never starts capture in demo mode.
 
 ```sh
 ./target/release/slofox --help

@@ -1,3 +1,4 @@
+mod settings;
 mod studio;
 
 use std::{
@@ -146,6 +147,7 @@ fn main() -> ExitCode {
     let exit = App::new()
         .insert_resource(ClearColor(Color::srgb_u8(21, 31, 49)))
         .insert_resource(session)
+        .init_resource::<settings::Menu>()
         .insert_resource(signs)
         .insert_resource(WinitSettings::continuous())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -159,11 +161,15 @@ fn main() -> ExitCode {
         }))
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
         .add_systems(First, pace_frames)
-        .add_systems(Startup, (studio::setup, setup_overlay))
+        .add_systems(Startup, (studio::setup, setup_overlay, settings::setup))
         .add_systems(
             Update,
             (
                 controls,
+                settings::interact,
+                settings::scroll_menu,
+                settings::refresh,
+                studio::refresh_signs,
                 update_audio,
                 animate_hosts,
                 animate_parts,
@@ -213,8 +219,12 @@ fn pace_frames(session: Res<Session>, mut previous: Local<Option<Instant>>) {
 fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut session: ResMut<Session>,
+    menu: Res<settings::Menu>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    if menu.open {
+        return;
+    }
     if keys.just_pressed(KeyCode::Escape) {
         exit.write(AppExit::Success);
     }
@@ -494,7 +504,7 @@ fn overlay(
             "SLOFOX  /  TALK SHOW STUDIO                         {fps:.0} fps\n\
              1  ChatGPT    RMS {:.3}    mouth {:3.0}%    {}\n\
              2  Microphone RMS {:.3}    mouth {:3.0}%    {}\n\
-             H  hide panel    1/2/3  camera    A  auto camera    Esc  quit",
+             F2  settings    H  hide panel    1/2/3  camera    A  auto camera    Esc  quit",
             session.levels[0],
             session.poses[0].jaw_open * 100.0,
             session.statuses[0],
