@@ -10,7 +10,9 @@ use bevy::{
 
 mod attention;
 mod body;
+mod christmas;
 mod decor;
+pub(crate) use christmas::refresh_theme;
 pub(crate) use decor::refresh_signs;
 mod desk;
 pub mod gestures;
@@ -1000,6 +1002,8 @@ pub fn setup(
         &signs,
     );
 
+    christmas::setup(&mut commands, &geometry, &mut meshes, &mut materials);
+
     commands.insert_resource(GlobalAmbientLight {
         color: Color::srgb_u8(186, 202, 223),
         brightness: 350.0,
@@ -1564,6 +1568,46 @@ mod tests {
                                 hand_minimum(matrix, part, Vec3::Z, side)
                                     >= desk::BACK_EDGE_Z + ARM_CLEARANCE,
                                 "host {index}: hand no longer reaches desk: time {elapsed}, speech {speech}, side {side}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn christmas_cookie_plate_clears_the_sampled_hand_sweep() {
+        let minimum = Vec3::new(-0.235, DESK_SURFACE_Y, 0.675);
+        let maximum = Vec3::new(0.235, DESK_SURFACE_Y + 0.074, 1.085);
+        for index in 0..2 {
+            for side in [-1.0, 1.0] {
+                let bounds = arm_bounds(index, side);
+                for frame in 0..480 {
+                    let elapsed = frame as f32 * 0.5;
+                    for engagement in [0.0, 0.35, 1.0] {
+                        let gesture = gestures::sample(elapsed, index, side, engagement);
+                        let parts = posed_hand_parts(side, gesture);
+                        let (rotation, height) = host_motion(elapsed, index, engagement);
+                        let mut host = host_rest(index).with_rotation(rotation);
+                        host.translation.y = height;
+                        let mut arm = Transform::from_translation(body::shoulder(side))
+                            .with_rotation(gesture.arm_rotation);
+                        bounds.keep_above_desk_with_hand(&host, &mut arm, &parts);
+                        let parent = host.to_matrix() * arm.to_matrix();
+                        for (part, hand) in parts.iter().enumerate() {
+                            let matrix = parent * hand.to_matrix();
+                            let separated = [Vec3::X, Vec3::Y, Vec3::Z]
+                                .into_iter()
+                                .enumerate()
+                                .any(|(axis, direction)| {
+                                    hand_minimum(matrix, part, direction, side) > maximum[axis]
+                                        || -hand_minimum(matrix, part, -direction, side)
+                                            < minimum[axis]
+                                });
+                            assert!(
+                                separated,
+                                "cookie plate overlaps sampled hand {index} {side} {part} at {elapsed} engagement {engagement}"
                             );
                         }
                     }

@@ -17,6 +17,11 @@ pub struct Options {
     pub demo: bool,
     #[arg(
         long,
+        help = "Decorate the studio for Christmas (also toggled through F2)"
+    )]
+    pub christmas: bool,
+    #[arg(
+        long,
         help = "List PipeWire devices and application/media names for tab routing"
     )]
     pub list_devices: bool,
@@ -169,6 +174,20 @@ mod tests {
         ] {
             assert!(Options::try_parse_from(arguments).is_err());
         }
+    }
+
+    #[test]
+    fn christmas_is_opt_in() {
+        assert!(
+            !Options::try_parse_from(["slofox", "--demo"])
+                .unwrap()
+                .christmas
+        );
+        assert!(
+            Options::try_parse_from(["slofox", "--demo", "--christmas"])
+                .unwrap()
+                .christmas
+        );
     }
 
     #[test]

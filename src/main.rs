@@ -210,6 +210,7 @@ fn main() -> ExitCode {
                 recording_ui::poll,
                 settings::refresh,
                 studio::refresh_signs,
+                studio::refresh_theme,
                 update_audio,
                 recording_ui::refresh,
                 animate_hosts,
