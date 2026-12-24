@@ -17,6 +17,7 @@ use super::Session;
 #[derive(Resource, Default)]
 pub(crate) struct Menu {
     pub(crate) open: bool,
+    pub(crate) recording_open: bool,
     editing: Option<(Field, String)>,
     focused: Option<Field>,
     replace_on_input: bool,
@@ -32,6 +33,9 @@ pub(crate) enum Field {
     Threshold,
     ChatDelay,
     MicDelay,
+    ChatFormants,
+    MicFormants,
+    AudioDiagnostics,
     Fps,
     MouthMode,
     AutoCamera,
@@ -41,7 +45,7 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 16] = [
         Self::Subtitle,
         Self::Date,
         Self::ChatGain,
@@ -49,6 +53,9 @@ impl Field {
         Self::Threshold,
         Self::ChatDelay,
         Self::MicDelay,
+        Self::ChatFormants,
+        Self::MicFormants,
+        Self::AudioDiagnostics,
         Self::Fps,
         Self::MouthMode,
         Self::Camera,
@@ -65,6 +72,9 @@ impl Field {
             Self::Threshold => "Noise threshold (RMS)",
             Self::ChatDelay => "Jati mouth delay (ms)",
             Self::MicDelay => "Oli mouth delay (ms)",
+            Self::ChatFormants => "Jati formant scale (next Prepare)",
+            Self::MicFormants => "Oli formant scale (next Prepare)",
+            Self::AudioDiagnostics => "Terminal diagnostics (next Prepare)",
             Self::Fps => "Frame rate target (fps)",
             Self::MouthMode => "Mouth animation",
             Self::AutoCamera => "Automatic camera",
@@ -82,6 +92,8 @@ impl Field {
             Self::Threshold => "--threshold",
             Self::ChatDelay => "--browser-delay-ms",
             Self::MicDelay => "--microphone-delay-ms",
+            Self::ChatFormants => "--browser-formant-scale",
+            Self::MicFormants => "--microphone-formant-scale",
             Self::Fps => "--fps",
             _ => return None,
         })
@@ -99,6 +111,9 @@ impl Field {
             Self::Threshold => options.threshold.to_string(),
             Self::ChatDelay => options.browser_delay_ms.to_string(),
             Self::MicDelay => options.microphone_delay_ms.to_string(),
+            Self::ChatFormants => options.browser_formant_scale.to_string(),
+            Self::MicFormants => options.microphone_formant_scale.to_string(),
+            Self::AudioDiagnostics => on_off(options.audio_diagnostics),
             Self::Fps => options.fps.to_string(),
             Self::MouthMode => match options.mouth_mode {
                 MouthMode::Formants => "Formants",
@@ -166,6 +181,8 @@ impl Field {
                 }
             }
             Self::Fps => options.fps = parsed.fps,
+            Self::ChatFormants => options.browser_formant_scale = parsed.browser_formant_scale,
+            Self::MicFormants => options.microphone_formant_scale = parsed.microphone_formant_scale,
             _ => unreachable!(),
         }
         Ok(())
@@ -185,6 +202,9 @@ impl Field {
             Self::AutoCamera => session.auto_camera = !session.auto_camera,
             Self::Portrait => session.options.portrait_preview = !session.options.portrait_preview,
             Self::Diagnostics => session.overlay = !session.overlay,
+            Self::AudioDiagnostics => {
+                session.options.audio_diagnostics = !session.options.audio_diagnostics
+            }
             _ => {}
         }
     }
@@ -206,6 +226,10 @@ pub(crate) struct Status;
 pub(crate) struct Close;
 #[derive(Component)]
 pub(crate) struct Save;
+#[derive(Component)]
+pub(crate) struct SaveTuning;
+#[derive(Component)]
+pub(crate) struct OpenRecording;
 
 fn button_style() -> Node {
     Node {
@@ -238,31 +262,33 @@ pub(crate) fn setup(mut commands: Commands) {
             MenuBody,
             Node {
                 width: px(840), max_width: percent(96), max_height: percent(96), overflow: Overflow::scroll_y(), padding: UiRect::all(px(14)),
-                flex_direction: FlexDirection::Column, row_gap: px(3),
+                flex_direction: FlexDirection::Column, row_gap: px(2),
                 ..default()
             },
             BackgroundColor(Color::srgb_u8(30, 45, 59)),
         )).with_children(|panel| {
             panel.spawn((text_label("SLOFOX SETTINGS", 23.0), Node { height: px(32), flex_shrink: 0.0, ..default() }));
-            panel.spawn((text_label("Click a value or use Tab to move. Enter applies or toggles; Escape cancels.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Click or use Tab. Enter applies/toggles; Escape cancels; wheel scrolls.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
             for field in Field::ALL {
                 panel.spawn(Node {
-                    display: Display::Flex, height: px(32), flex_shrink: 0.0,
+                    display: Display::Flex, height: px(30), flex_shrink: 0.0,
                     align_items: AlignItems::Center, column_gap: px(8),
                     ..default()
                 }).with_children(|row| {
-                    row.spawn((text_label(field.label(), 15.0), Node { width: percent(36), height: px(23), flex_shrink: 0.0, ..default() }));
+                    row.spawn((text_label(field.label(), 15.0), Node { width: percent(40), height: px(23), flex_shrink: 0.0, ..default() }));
                     row.spawn((field, Button, Node {
-                        flex_grow: 1.0, min_width: px(0), height: px(28), ..button_style()
+                        flex_grow: 1.0, min_width: px(0), height: px(26), ..button_style()
                     }, BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|button| {
                         button.spawn((ValueLabel(field), text_label("", 15.0)));
                     });
                 });
             }
             panel.spawn((Status, text_label("", 13.0), Node { height: px(23), flex_shrink: 0.0, ..default() }));
-            panel.spawn((text_label("Audio sources, routing, formant normalization and demo mode are startup settings.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Formant scales and terminal diagnostics apply on the next Prepare. F3 opens recording setup.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
             panel.spawn(Node { column_gap: px(10), height: px(32), flex_shrink: 0.0, ..default() }).with_children(|row| {
                 row.spawn((Save, Button, button_style(), BackgroundColor(Color::srgb_u8(38, 101, 84)))).with_children(|b| { b.spawn(text_label("Apply edit", 15.0)); });
+                row.spawn((SaveTuning, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Save tuning", 15.0)); });
+                row.spawn((OpenRecording, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Recording setup (F3)", 15.0)); });
                 row.spawn((Close, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Close settings (F2)", 15.0)); });
             });
         });
@@ -300,6 +326,8 @@ type MenuButtons<'w, 's> = Query<
         Option<&'static Field>,
         Option<&'static Close>,
         Option<&'static Save>,
+        Option<&'static SaveTuning>,
+        Option<&'static OpenRecording>,
     ),
     (Changed<Interaction>, With<Button>),
 >;
@@ -312,7 +340,22 @@ pub(crate) fn interact(
     mut session: ResMut<Session>,
     mut signs: ResMut<StudioSigns>,
 ) {
+    if keys.just_pressed(KeyCode::F3) {
+        menu.recording_open = !menu.recording_open;
+        menu.open = false;
+        menu.editing = None;
+        menu.focused = None;
+        menu.error.clear();
+        keyboards.clear();
+        return;
+    }
+    if menu.recording_open && keys.just_pressed(KeyCode::Escape) {
+        menu.recording_open = false;
+        keyboards.clear();
+        return;
+    }
     if keys.just_pressed(KeyCode::F2) {
+        menu.recording_open = false;
         menu.open = !menu.open;
         menu.editing = None;
         menu.focused = None;
@@ -324,8 +367,26 @@ pub(crate) fn interact(
         keyboards.clear();
         return;
     }
-    for (interaction, field, close, save) in &buttons {
+    for (interaction, field, close, save, save_tuning, open_recording) in &buttons {
         if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if open_recording.is_some() {
+            if apply_edit(&mut menu, &mut session, &mut signs) {
+                menu.open = false;
+                menu.recording_open = true;
+            }
+            continue;
+        }
+        if save_tuning.is_some() {
+            if apply_edit(&mut menu, &mut session, &mut signs) {
+                menu.error =
+                    crate::tuning::save(&session.options, session.auto_camera, session.overlay)
+                        .map_or_else(
+                            |e| e,
+                            |_| "Tuning saved locally (no titles or devices).".into(),
+                        );
+            }
             continue;
         }
         if close.is_some() {
@@ -599,6 +660,8 @@ mod tests {
             camera: 0,
             auto_camera: false,
             screenshot_taken: false,
+            managed_chat_ready: false,
+            active_formant_scales: [1.0; 2],
         }
     }
 

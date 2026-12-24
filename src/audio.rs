@@ -267,6 +267,14 @@ impl Signal {
         self.state.lock().unwrap().error = Some(error);
     }
 
+    /// Drop buffered samples from an earlier playback route, preserving any
+    /// capture error; delayed mouth movement must start from the newly verified route.
+    pub fn clear_history(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.packets.clear();
+        state.last_packet = None;
+    }
+
     pub fn status(&self, now: Instant) -> String {
         let state = self.state.lock().unwrap();
         if let Some(error) = &state.error {
@@ -346,6 +354,33 @@ impl Capture {
         diagnostics: bool,
         formant_scale: f32,
     ) -> Result<Self, String> {
+        Self::start_internal(target, sink, label, diagnostics, formant_scale, false)
+    }
+
+    /// Use only the selected serial, never an unrelated fallback source.
+    pub fn start_managed(
+        target: &str,
+        sink: bool,
+        label: &str,
+        diagnostics: bool,
+        formant_scale: f32,
+    ) -> Result<Self, String> {
+        Self::start_internal(target, sink, label, diagnostics, formant_scale, true)
+    }
+
+    fn start_internal(
+        target: &str,
+        sink: bool,
+        label: &str,
+        diagnostics: bool,
+        formant_scale: f32,
+        strict: bool,
+    ) -> Result<Self, String> {
+        let policy = if strict {
+            " node.dont-fallback = true node.dont-reconnect = true"
+        } else {
+            ""
+        };
         let mut child = Command::new("pw-record")
             .args([
                 "--raw",
@@ -361,7 +396,7 @@ impl Capture {
                 target,
                 "--properties",
                 &format!(
-                    "{{ application.name = \"Slofox {label}\" stream.capture.sink = {sink} }}"
+                    "{{ application.name = \"Slofox {label}\" stream.capture.sink = {sink}{policy} }}"
                 ),
                 "-",
             ])
@@ -448,6 +483,19 @@ pub fn demo_level(seconds: f32, host: usize) -> f32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn changing_playback_route_discards_delayed_history_but_keeps_failure() {
+        let signal = Signal::default();
+        let now = Instant::now();
+        signal.push(0.5, now);
+        let mut reader = Reader::new(signal.clone(), 10);
+        assert_eq!(reader.sample(now + Duration::from_millis(10)), 0.5);
+        signal.clear_history();
+        assert_eq!(reader.sample(now + Duration::from_millis(10)), 0.0);
+        signal.fail("stopped".into());
+        signal.clear_history();
+        assert_eq!(signal.status(now), "stopped");
+    }
     #[test]
     fn rms_removes_dc_and_ignores_nonfinite_samples() {
         assert_eq!(rms(&[]), 0.0);

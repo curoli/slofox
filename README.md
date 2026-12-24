@@ -188,7 +188,70 @@ not needed. X11 support is also enabled. All animation is computed locally;
 Slofox does not connect to ChatGPT, need an API key, send audio anywhere, or
 save audio files.
 
-## Connect Firefox or Chrome and your microphone
+## Prepare a recording in Slofox (Linux/PipeWire)
+
+Launch without audio-source routing arguments:
+
+```sh
+./target/release/slofox
+```
+
+The studio opens idle, not prepared, without starting either capture process or
+requiring the browser-audio script. `--demo` remains synthetic and cannot open
+live audio. Open **F3** (or **Recording setup** in F2):
+
+1. Start a ChatGPT voice session in Firefox, another browser, or the desktop
+   app, and let it speak. Click **Refresh sources** in Slofox. Playback streams
+   are offered by their exact application/media title and, when available, binary.
+   Select the active ChatGPT stream with **Choose next playback stream**. Slofox
+   does not guess which browser tab/app is ChatGPT. If identical streams make
+   the choice ambiguous, close the unrelated session and refresh.
+2. Select your microphone with **Choose next microphone**. These choices do not
+   open devices. Prefer headphones to keep ChatGPT's voice out of your mic.
+3. Click **Prepare recording**. Slofox creates the dedicated `Slofox Browser`
+   virtual output if needed, forwards it to the listening output that was the
+   default before preparation, and starts its two independent local capture
+   processes. The exact selected playback stream is routed there, including a
+   recreated stream with the same identity. Other applications are never moved.
+   An already running compatible legacy loopback is borrowed and never killed.
+4. Check **both** RMS meters: only Jati should react to ChatGPT and only Oli to
+   your microphone. Wait for the routing and capture statuses to be live. If
+   the source disappears, changes title, becomes ambiguous, or the selected
+   microphone disconnects, don't record until resolved. Stop and refresh/reselect
+   when necessary. The app does not silently capture a different microphone.
+   If a user manually moves the selected playback elsewhere, Slofox respects
+   that change; if another stream uses the dedicated sink, resolve the conflict
+   before recording. Slofox cannot prevent other apps from being manually
+   connected to the dedicated sink in the operating system.
+5. Close the setup and settings panels (F3 / F2), hide diagnostics with H, and
+   start recording deliberately in OBS. Stop the OBS recording first, then
+   return to F3 and click **Stop / Cancel**. Slofox stops its own capture and
+   restores the selected stream to its previously verified output where safe;
+   if the prior device disappeared it reports the problem instead of guessing.
+   Closing the app also releases owned capture and loopback resources.
+
+This setup works with any uniquely identifiable PipeWire playback stream; the
+actual desktop-app identity is discovered on the machine, not hardcoded. If
+headphones/default output change mid-session, Stop and Prepare again. A separate
+OBS profile/collection can use the dedicated PulseAudio output monitor
+`slofox_browser.monitor` and the same microphone chosen in Slofox; see below.
+OBS is not started or controlled automatically.
+If you already created the separate OBS profile and collection named
+`Slofox Recording`, open it only after preparation with:
+
+```sh
+obs --collection 'Slofox Recording' --profile 'Slofox Recording'
+```
+
+On Wayland, select the Slofox window in the first-use sharing dialog. Start and
+stop the OBS recording yourself; no OBS recording action is automated.
+
+### Legacy manual-script/CLI workflow
+
+The existing explicit CLI audio options keep their prior behavior: specifying
+`--browser`, `--route-browser-tab`, `--browser-application` or `--microphone`
+starts the manual live-capture path unless `--demo` is set. Use this path with
+an existing sink (e.g. the companion script).
 
 1. Create a temporary, dedicated browser output in a separate terminal:
 
@@ -241,6 +304,7 @@ restart the app. Capture failures appear in diagnostics and the terminal.
 | Key | Action |
 | --- | --- |
 | F2 | Open/close the settings menu |
+| F3 | Open/close recording setup |
 | H | Show/hide the diagnostic overlay |
 | 1 | Front camera |
 | 2 | Camera from the left |
@@ -260,10 +324,14 @@ wheel to reach the action buttons, or enlarge the window. Close the menu before 
 studio window and is hidden by default. **Escape** cancels a pending edit;
 closing the menu does not undo previously applied settings.
 
-Changes take effect in the current session, not in command-line defaults or
-a configuration file. Device selection, automatic routing, formant normalization,
-terminal audio diagnostics and demo mode still require startup options;
-the menu never starts capture in demo mode.
+Changes take effect in the current session. Formant normalization and terminal
+audio diagnostics apply on the next managed Prepare (or CLI restart), not while
+existing captures are running. **Save tuning** explicitly saves only numeric and
+animation settings into `~/.config/slofox/tuning.json` (or `$XDG_CONFIG_HOME`).
+The next idle managed launch loads those saved defaults; explicit CLI tuning
+values take precedence. No audio, app/media titles, selected devices, studio
+subtitle/date or command-only flags are saved. Without Save tuning, changes are
+session-local. Demo and legacy CLI launches keep their command-line behavior.
 
 ```sh
 ./target/release/slofox --help
@@ -289,9 +357,11 @@ resolution is needed.
 1. Set OBS's canvas and output to **1280 × 720**, **30 fps**.
 2. Add **Screen Capture (PipeWire)** / **Window Capture (PipeWire)**, depending
    on your OBS version, and choose the Slofox window in GNOME's sharing dialog.
-3. Add an **Audio Output Capture (PulseAudio)** source selecting **Slofox Browser**,
+3. Add an **Audio Output Capture (PulseAudio)** source selecting **Slofox Browser**
+   (monitor `slofox_browser.monitor`; first prepare the Slofox session),
    plus an **Audio Input Capture (PulseAudio)** source selecting the same
-   microphone as Slofox. PipeWire's PulseAudio compatibility service exposes
+   microphone as Slofox. If you select a non-default microphone in Slofox, select
+   that same device in OBS rather than Default. PipeWire's PulseAudio compatibility service exposes
    these devices. Source labels can differ between OBS versions.
 4. Disable any duplicate global Desktop Audio/Mic sources. Disable OBS audio
    monitoring for these sources to avoid echo or feeding audio back into capture.
