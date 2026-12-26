@@ -31,6 +31,7 @@ pub(crate) enum Field {
     ChatGain,
     MicGain,
     Threshold,
+    MicThreshold,
     ChatDelay,
     MicDelay,
     ChatFormants,
@@ -41,18 +42,23 @@ pub(crate) enum Field {
     AutoCamera,
     Portrait,
     Christmas,
+    Cartoon,
+    ArtCartoon,
     Diagnostics,
     Camera,
 }
 
 impl Field {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 20] = [
         Self::Subtitle,
         Self::Date,
         Self::Christmas,
+        Self::Cartoon,
+        Self::ArtCartoon,
         Self::ChatGain,
         Self::MicGain,
         Self::Threshold,
+        Self::MicThreshold,
         Self::ChatDelay,
         Self::MicDelay,
         Self::ChatFormants,
@@ -71,7 +77,8 @@ impl Field {
             Self::Date => "Calendar date (YYYY-MM-DD)",
             Self::ChatGain => "Jati / ChatGPT gain",
             Self::MicGain => "Oli / microphone gain",
-            Self::Threshold => "Noise threshold (RMS)",
+            Self::Threshold => "Jati / base noise threshold (RMS)",
+            Self::MicThreshold => "Oli threshold (blank = auto)",
             Self::ChatDelay => "Jati mouth delay (ms)",
             Self::MicDelay => "Oli mouth delay (ms)",
             Self::ChatFormants => "Jati formant scale (next Prepare)",
@@ -82,6 +89,8 @@ impl Field {
             Self::AutoCamera => "Automatic camera",
             Self::Portrait => "Portrait framing",
             Self::Christmas => "Christmas decorations",
+            Self::Cartoon => "Cartoon 3D model (prototype)",
+            Self::ArtCartoon => "Cartoon artwork (2.5D prototype)",
             Self::Diagnostics => "Diagnostic overlay",
             Self::Camera => "Camera angle",
         }
@@ -93,6 +102,7 @@ impl Field {
             Self::ChatGain => "--browser-gain",
             Self::MicGain => "--microphone-gain",
             Self::Threshold => "--threshold",
+            Self::MicThreshold => "--microphone-threshold",
             Self::ChatDelay => "--browser-delay-ms",
             Self::MicDelay => "--microphone-delay-ms",
             Self::ChatFormants => "--browser-formant-scale",
@@ -112,6 +122,10 @@ impl Field {
             Self::ChatGain => options.browser_gain.to_string(),
             Self::MicGain => options.microphone_gain.to_string(),
             Self::Threshold => options.threshold.to_string(),
+            Self::MicThreshold => options
+                .microphone_threshold
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
             Self::ChatDelay => options.browser_delay_ms.to_string(),
             Self::MicDelay => options.microphone_delay_ms.to_string(),
             Self::ChatFormants => options.browser_formant_scale.to_string(),
@@ -127,12 +141,24 @@ impl Field {
             Self::AutoCamera => on_off(session.auto_camera),
             Self::Portrait => on_off(options.portrait_preview),
             Self::Christmas => on_off(options.christmas),
+            Self::Cartoon => match session.cartoon_status {
+                crate::studio::cartoon::Status::Unavailable => "Models not installed".into(),
+                crate::studio::cartoon::Status::Loading => "Loading models…".into(),
+                crate::studio::cartoon::Status::Invalid => "Model error; classic".into(),
+                crate::studio::cartoon::Status::Ready => on_off(options.cartoon_avatars),
+            },
+            Self::ArtCartoon => match session.art_status {
+                crate::studio::cartoon::Status::Unavailable => "Artwork not installed".into(),
+                crate::studio::cartoon::Status::Loading => "Loading artwork…".into(),
+                crate::studio::cartoon::Status::Invalid => "Artwork error; classic".into(),
+                crate::studio::cartoon::Status::Ready => on_off(options.cartoon_art),
+            },
             Self::Diagnostics => on_off(session.overlay),
         }
     }
     fn parse(self, value: &str) -> Result<Options, String> {
         let flag = self.flag().ok_or("Not a text setting")?;
-        if self == Self::Date && value.trim().is_empty() {
+        if matches!(self, Self::Date | Self::MicThreshold) && value.trim().is_empty() {
             return Ok(Options::parse_from(["slofox"]));
         }
         let value = if self == Self::Subtitle {
@@ -172,6 +198,7 @@ impl Field {
             Self::ChatGain => options.browser_gain = parsed.browser_gain,
             Self::MicGain => options.microphone_gain = parsed.microphone_gain,
             Self::Threshold => options.threshold = parsed.threshold,
+            Self::MicThreshold => options.microphone_threshold = parsed.microphone_threshold,
             Self::ChatDelay => {
                 options.browser_delay_ms = parsed.browser_delay_ms;
                 if let Some(reader) = session.readers.get_mut(0) {
@@ -206,6 +233,22 @@ impl Field {
             Self::AutoCamera => session.auto_camera = !session.auto_camera,
             Self::Portrait => session.options.portrait_preview = !session.options.portrait_preview,
             Self::Christmas => session.options.christmas = !session.options.christmas,
+            Self::Cartoon => {
+                if session.cartoon_status == crate::studio::cartoon::Status::Ready {
+                    session.options.cartoon_avatars = !session.options.cartoon_avatars;
+                    if session.options.cartoon_avatars {
+                        session.options.cartoon_art = false;
+                    }
+                }
+            }
+            Self::ArtCartoon => {
+                if session.art_status == crate::studio::cartoon::Status::Ready {
+                    session.options.cartoon_art = !session.options.cartoon_art;
+                    if session.options.cartoon_art {
+                        session.options.cartoon_avatars = false;
+                    }
+                }
+            }
             Self::Diagnostics => session.overlay = !session.overlay,
             Self::AudioDiagnostics => {
                 session.options.audio_diagnostics = !session.options.audio_diagnostics
@@ -654,7 +697,14 @@ mod tests {
 
     fn demo_session() -> Session {
         Session {
-            options: Options::parse_from(["slofox", "--demo", "--clean", "--browser-gain", "12"]),
+            options: Options::parse_from([
+                "slofox",
+                "--demo",
+                "--clean",
+                "--classic-avatars",
+                "--browser-gain",
+                "12",
+            ]),
             readers: Vec::new(),
             envelopes: Default::default(),
             poses: Default::default(),
@@ -667,7 +717,29 @@ mod tests {
             screenshot_taken: false,
             managed_chat_ready: false,
             active_formant_scales: [1.0; 2],
+            cartoon_status: Default::default(),
+            art_status: Default::default(),
         }
+    }
+
+    #[test]
+    fn cartoon_mode_requires_both_models_ready() {
+        let mut session = demo_session();
+        Field::Cartoon.toggle(&mut session);
+        assert!(!session.options.cartoon_avatars);
+        session.cartoon_status = crate::studio::cartoon::Status::Ready;
+        Field::Cartoon.toggle(&mut session);
+        assert!(session.options.cartoon_avatars);
+        Field::Cartoon.toggle(&mut session);
+        assert!(!session.options.cartoon_avatars);
+        Field::ArtCartoon.toggle(&mut session);
+        assert!(!session.options.cartoon_art);
+        session.art_status = crate::studio::cartoon::Status::Ready;
+        Field::ArtCartoon.toggle(&mut session);
+        assert!(session.options.cartoon_art);
+        Field::Cartoon.toggle(&mut session);
+        assert!(session.options.cartoon_avatars);
+        assert!(!session.options.cartoon_art);
     }
 
     #[test]

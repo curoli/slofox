@@ -4275,6 +4275,7 @@ dependencies = [
  "bevy",
  "chrono",
  "clap",
+ "libc",
  "serde_json",
  "wayland-sys",
 ]

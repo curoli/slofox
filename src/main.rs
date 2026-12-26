@@ -40,6 +40,8 @@ struct Session {
     screenshot_taken: bool,
     managed_chat_ready: bool,
     active_formant_scales: [f32; 2],
+    cartoon_status: studio::cartoon::Status,
+    art_status: studio::cartoon::Status,
 }
 
 #[derive(Component)]
@@ -61,10 +63,12 @@ fn main() -> ExitCode {
     let mut options = Options::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     let legacy = legacy_audio_args(&matches);
     // List devices and explicit CLI automation have unchanged command semantics.
-    if !options.list_devices && !options.demo && !legacy {
-        if let Err(error) = tuning::load_defaults(&matches, &mut options) {
-            eprintln!("Saved tuning ignored: {error}");
-        }
+    if !options.list_devices
+        && !options.demo
+        && !legacy
+        && let Err(error) = tuning::load_defaults(&matches, &mut options)
+    {
+        eprintln!("Saved tuning ignored: {error}");
     }
     let mut captures = Vec::new();
     let mut readers = Vec::new();
@@ -154,6 +158,18 @@ fn main() -> ExitCode {
             .calendar_date
             .unwrap_or_else(|| chrono::Local::now().date_naive()),
     };
+    let cartoon_models =
+        studio::cartoon::ModelFiles::discover(options.cartoon_model_dir.as_deref());
+    let cartoon_status = cartoon_models.status();
+    let art_status = cartoon_models.art_status();
+    if options.cartoon_avatars && cartoon_status == studio::cartoon::Status::Unavailable {
+        eprintln!("Cartoon avatars unavailable; using classic studio hosts.");
+    }
+    if options.cartoon_art && art_status == studio::cartoon::Status::Unavailable {
+        eprintln!("Artwork avatars unavailable; using classic studio hosts.");
+    }
+    let initial_camera = options.camera_angle.index();
+    let present_mode = artwork_present_mode(options.cartoon_art);
     let session = Session {
         overlay: !options.clean,
         auto_camera: options.auto_camera,
@@ -168,13 +184,16 @@ fn main() -> ExitCode {
         levels: [0.0; 2],
         statuses: Default::default(),
         started: Instant::now(),
-        camera: 0,
+        camera: initial_camera,
         screenshot_taken: false,
         managed_chat_ready: legacy,
+        cartoon_status,
+        art_status,
     };
     let exit = App::new()
         .insert_resource(ClearColor(Color::srgb_u8(21, 31, 49)))
         .insert_resource(session)
+        .insert_resource(cartoon_models)
         .init_resource::<settings::Menu>()
         .insert_resource(recording_ui::RecordingUi::new(legacy))
         .insert_resource(signs)
@@ -183,12 +202,16 @@ fn main() -> ExitCode {
             primary_window: Some(Window {
                 title: "Slofox — Talk Show Studio".into(),
                 resolution: WindowResolution::new(1280, 720).with_scale_factor_override(1.0),
-                present_mode: bevy::window::PresentMode::AutoNoVsync,
+                present_mode,
                 ..default()
             }),
             ..default()
         }))
+        .add_plugins(studio::art::register_bundled_art)
+        .add_plugins(MaterialPlugin::<studio::art::ArtMaterial>::default())
+        .add_plugins(studio::cartoon::register_local_assets)
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
+        .add_observer(studio::cartoon::bind_rig)
         .add_systems(First, pace_frames)
         .add_systems(
             Startup,
@@ -202,22 +225,32 @@ fn main() -> ExitCode {
         .add_systems(
             Update,
             (
-                controls,
-                settings::interact,
-                settings::scroll_menu,
-                recording_ui::interact,
-                recording_ui::scroll,
-                recording_ui::poll,
-                settings::refresh,
-                studio::refresh_signs,
-                studio::refresh_theme,
-                update_audio,
-                recording_ui::refresh,
-                animate_hosts,
-                animate_parts,
-                move_camera,
-                overlay,
-                finish,
+                (
+                    controls,
+                    settings::interact,
+                    settings::scroll_menu,
+                    recording_ui::interact,
+                    recording_ui::scroll,
+                    recording_ui::poll,
+                    settings::refresh,
+                    studio::refresh_signs,
+                    studio::refresh_theme,
+                    update_audio,
+                    recording_ui::refresh,
+                )
+                    .chain(),
+                (
+                    animate_hosts,
+                    animate_parts,
+                    studio::cartoon::animate,
+                    studio::cartoon::refresh,
+                    move_camera,
+                    update_present_mode,
+                    studio::art::update,
+                    overlay,
+                    finish,
+                )
+                    .chain(),
             )
                 .chain(),
         )
@@ -246,6 +279,25 @@ fn setup_overlay(mut commands: Commands, mut session: ResMut<Session>) {
             ..default()
         },
     ));
+}
+
+fn artwork_present_mode(active: bool) -> bevy::window::PresentMode {
+    if active {
+        bevy::window::PresentMode::AutoVsync
+    } else {
+        bevy::window::PresentMode::AutoNoVsync
+    }
+}
+fn update_present_mode(
+    session: Res<Session>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let desired = artwork_present_mode(session.options.cartoon_art);
+    if let Ok(mut window) = windows.single_mut()
+        && window.present_mode != desired
+    {
+        window.present_mode = desired;
+    }
 }
 
 fn pace_frames(session: Res<Session>, mut previous: Local<Option<Instant>>) {
@@ -293,13 +345,23 @@ fn update_audio(time: Res<Time>, mut session: ResMut<Session>) {
     for index in 0..2 {
         let mut features = if session.options.demo {
             session.statuses[index] = "demo (no audio capture)".into();
-            let (first, second) = match (elapsed * 1.5) as usize % 3 {
+            let voice_time = if session.options.demo_overlap && index == 1 {
+                elapsed + 6.1
+            } else {
+                elapsed
+            };
+            let shape_time = if session.options.demo_overlap && index == 1 {
+                elapsed + 0.65
+            } else {
+                elapsed
+            };
+            let (first, second) = match (shape_time * 1.5) as usize % 3 {
                 0 => (800.0, 1200.0),
                 1 => (300.0, 2400.0),
                 _ => (350.0, 850.0),
             };
             Features {
-                rms: audio::demo_level(elapsed, index),
+                rms: audio::demo_level(voice_time, index),
                 formants: Some(Formants { first, second }),
                 spectral: None,
             }
@@ -330,10 +392,11 @@ fn update_audio(time: Res<Time>, mut session: ResMut<Session>) {
         } else {
             session.active_formant_scales[index]
         };
+        let threshold = session.options.input_threshold(index);
         if session.options.mouth_mode == MouthMode::Volume {
             features.formants = None;
             features.spectral = None;
-        } else if features.rms > session.options.threshold {
+        } else if features.rms > threshold {
             let description = features.selected_shape(scale).map_or_else(
                 || "volume fallback".to_owned(),
                 |(shape, source)| {
@@ -349,7 +412,6 @@ fn update_audio(time: Res<Time>, mut session: ResMut<Session>) {
             );
             session.statuses[index].push_str(&format!(" / {description}"));
         }
-        let threshold = session.options.threshold;
         session.levels[index] = features.rms;
         session.poses[index] = session.envelopes[index].update_features(
             features,
@@ -370,7 +432,16 @@ fn animate_hosts(
     for (host, mut transform) in &mut hosts {
         let speech = session.poses[host.index].jaw_open;
         let (rotation, height) = studio::host_motion(elapsed, host.index, speech);
-        transform.rotation = rotation;
+        // The illustration is a single seated body: keep its anchor and
+        // posture steady rather than rocking the entire drawing in space.
+        // Head turns, jaw motion and blinking remain independent.
+        transform.rotation = if session.options.cartoon_art
+            && session.art_status == studio::cartoon::Status::Ready
+        {
+            Quat::IDENTITY
+        } else {
+            rotation
+        };
         transform.translation.y = height;
     }
 }
@@ -572,7 +643,12 @@ fn overlay(
 
 fn finish(mut commands: Commands, mut session: ResMut<Session>, mut exit: MessageWriter<AppExit>) {
     let elapsed = session.started.elapsed().as_secs_f32();
-    if elapsed > 5.0 && !session.screenshot_taken {
+    if elapsed > session.options.screenshot_after
+        && !session.screenshot_taken
+        && !(session.options.cartoon_avatars
+            && session.cartoon_status == studio::cartoon::Status::Loading)
+        && !(session.options.cartoon_art && session.art_status == studio::cartoon::Status::Loading)
+    {
         if let Some(path) = &session.options.screenshot {
             commands
                 .spawn(Screenshot::primary_window())

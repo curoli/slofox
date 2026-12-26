@@ -6,6 +6,22 @@ pub enum MouthMode {
     Volume,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CameraAngle {
+    Front,
+    Left,
+    Right,
+}
+impl CameraAngle {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Front => 0,
+            Self::Left => 1,
+            Self::Right => 2,
+        }
+    }
+}
+
 #[derive(Parser, Debug, Clone)]
 #[command(version, about = "Two audio-driven 3D talk show hosts for OBS")]
 pub struct Options {
@@ -17,9 +33,43 @@ pub struct Options {
     pub demo: bool,
     #[arg(
         long,
+        requires = "demo",
+        help = "Synthetic demo with two overlapping voices (never opens audio devices)"
+    )]
+    pub demo_overlap: bool,
+    #[arg(long, requires = "demo", value_parser = demo_gaze, help = "Freeze artwork gaze for visual QA: 0=left, 1=front, 2=right; fractions sample the live morph")]
+    pub demo_gaze: Option<f32>,
+    #[arg(
+        long,
         help = "Decorate the studio for Christmas (also toggled through F2)"
     )]
     pub christmas: bool,
+    #[arg(
+        long,
+        conflicts_with = "classic_avatars",
+        help = "Use optional local Cartoon avatars (also toggled through F2)"
+    )]
+    pub cartoon_avatars: bool,
+    #[arg(
+        long,
+        help = "Use the original procedural 3D avatars instead of the default cartoon artwork"
+    )]
+    pub classic_avatars: bool,
+    #[arg(
+        long,
+        default_value_t = true,
+        default_value_if("cartoon_avatars", "true", "false"),
+        default_value_if("classic_avatars", "true", "false"),
+        conflicts_with_all = ["cartoon_avatars", "classic_avatars"],
+        help = "Use the bundled artwork-based 2.5D avatars (default)"
+    )]
+    pub cartoon_art: bool,
+    #[arg(
+        long,
+        value_name = "DIRECTORY",
+        help = "Directory holding local GLB models and/or artwork manifest and PNGs"
+    )]
+    pub cartoon_model_dir: Option<std::path::PathBuf>,
     #[arg(
         long,
         help = "List PipeWire devices and application/media names for tab routing"
@@ -65,6 +115,8 @@ pub struct Options {
     pub microphone_formant_scale: f32,
     #[arg(long, default_value = "0.008", value_parser = threshold)]
     pub threshold: f32,
+    #[arg(long, value_parser = threshold, help = "Optional independent Oli/microphone RMS threshold; omit for automatic artwork tuning")]
+    pub microphone_threshold: Option<f32>,
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=2000))]
     pub browser_delay_ms: u64,
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=2000))]
@@ -73,6 +125,13 @@ pub struct Options {
     pub fps: u64,
     #[arg(long, help = "Cycle slowly through three studio camera positions")]
     pub auto_camera: bool,
+    #[arg(
+        long,
+        value_enum,
+        default_value = "front",
+        help = "Initial studio camera angle"
+    )]
+    pub camera_angle: CameraAngle,
     #[arg(
         long,
         help = "Frame both faces closely for comparison with portrait references"
@@ -89,6 +148,24 @@ pub struct Options {
     pub seconds: Option<f32>,
     #[arg(long, help = "Save a PNG of the app window after five seconds")]
     pub screenshot: Option<String>,
+    #[arg(long, default_value_t = 5.0, value_parser = positive_float, help = "Elapsed seconds before capturing the screenshot")]
+    pub screenshot_after: f32,
+}
+
+impl Options {
+    pub fn input_threshold(&self, host: usize) -> f32 {
+        if host == 0 {
+            self.threshold
+        } else {
+            self.microphone_threshold.unwrap_or({
+                if self.cartoon_art {
+                    self.threshold * 0.55
+                } else {
+                    self.threshold
+                }
+            })
+        }
+    }
 }
 
 fn calendar_date(value: &str) -> Result<chrono::NaiveDate, String> {
@@ -98,6 +175,15 @@ fn calendar_date(value: &str) -> Result<chrono::NaiveDate, String> {
         return Err("expected a valid date as YYYY-MM-DD".into());
     }
     Ok(date)
+}
+
+fn demo_gaze(value: &str) -> Result<f32, String> {
+    let number: f32 = value.parse().map_err(|_| "expected a number")?;
+    if number.is_finite() && (0.0..=2.0).contains(&number) {
+        Ok(number)
+    } else {
+        Err("expected a gaze between 0 and 2".into())
+    }
 }
 
 fn positive_float(value: &str) -> Result<f32, String> {
@@ -130,6 +216,43 @@ fn formant_scale(value: &str) -> Result<f32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_gaze_is_bounded_and_demo_only() {
+        assert_eq!(
+            Options::try_parse_from(["slofox", "--demo", "--demo-gaze", "0.5"])
+                .unwrap()
+                .demo_gaze,
+            Some(0.5)
+        );
+        for invalid in ["-0.1", "2.1", "NaN", "inf"] {
+            assert!(Options::try_parse_from(["slofox", "--demo", "--demo-gaze", invalid]).is_err());
+        }
+        assert!(Options::try_parse_from(["slofox", "--demo-gaze", "0.5"]).is_err());
+    }
+    #[test]
+    fn cartoon_art_is_default_with_exclusive_classic_and_external_modes() {
+        let defaults = Options::parse_from(["slofox"]);
+        assert!(defaults.cartoon_art && !defaults.cartoon_avatars && !defaults.classic_avatars);
+        let classic = Options::parse_from(["slofox", "--classic-avatars"]);
+        assert!(!classic.cartoon_art && !classic.cartoon_avatars && classic.classic_avatars);
+        let rig = Options::parse_from(["slofox", "--cartoon-avatars"]);
+        assert!(!rig.cartoon_art && rig.cartoon_avatars && !rig.classic_avatars);
+        assert!(Options::try_parse_from(["slofox", "--classic-avatars", "--cartoon-art"]).is_err());
+        assert!(
+            Options::try_parse_from(["slofox", "--classic-avatars", "--cartoon-avatars"]).is_err()
+        );
+    }
+    #[test]
+    fn overlapping_demo_requires_demo_and_art_styles_are_exclusive() {
+        assert!(Options::try_parse_from(["slofox", "--demo-overlap"]).is_err());
+        assert!(
+            Options::try_parse_from(["slofox", "--demo", "--demo-overlap"])
+                .unwrap()
+                .demo_overlap
+        );
+        assert!(Options::try_parse_from(["slofox", "--cartoon-art", "--cartoon-avatars"]).is_err());
+    }
 
     #[test]
     fn studio_subtitle_and_calendar_date_have_defaults_and_overrides() {
@@ -176,6 +299,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn independent_oli_threshold_preserves_jati_and_classic_defaults() {
+        let classic = Options::parse_from(["slofox", "--classic-avatars"]);
+        assert_eq!(classic.input_threshold(0), classic.input_threshold(1));
+        let art = Options::parse_from(["slofox", "--cartoon-art"]);
+        assert_eq!(art.input_threshold(0), classic.input_threshold(0));
+        assert!(art.input_threshold(1) < art.input_threshold(0));
+        let explicit =
+            Options::parse_from(["slofox", "--cartoon-art", "--microphone-threshold", "0.002"]);
+        assert_eq!(explicit.input_threshold(0), classic.threshold);
+        assert_eq!(explicit.input_threshold(1), 0.002);
+        let mut jati = crate::audio::Envelope::default();
+        let mut oli = crate::audio::Envelope::default();
+        assert_eq!(
+            jati.update(0.006, art.browser_gain, art.input_threshold(0), 0.2)
+                .jaw_open,
+            0.0
+        );
+        assert!(
+            oli.update(0.006, art.microphone_gain, art.input_threshold(1), 0.2)
+                .jaw_open
+                > 0.05
+        );
+        assert!(Options::try_parse_from(["slofox", "--microphone-threshold", "-1"]).is_err());
+    }
     #[test]
     fn christmas_is_opt_in() {
         assert!(
