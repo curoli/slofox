@@ -39,14 +39,16 @@ The experimental GLB files and original reference photographs are not included.
 
 ### Artwork-based 2.5D alternative
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-cartoon-crossfade.png)
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-cartoon-refinement.png)
 
-![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-cartoon-crossfade.png)
+![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-cartoon-refinement.png)
 
 The optional artwork mode retains the 3D studio and audio pipeline, but uses
 bundled illustrated characters instead of the procedural bodies. For optional
 custom artwork, the local directory expects an `art.json` manifest (version 1) describing the normalized subject, face,
-idle mouth patch and speaking mouth patch for left/front/right views of each
+idle mouth patch and speaking mouth patch (and optional normalized facial
+landmarks: forehead, image-left eye, image-right eye, nose, left/right mouth
+corners, chin, left/right cheeks) for left/front/right views of each
 host, plus twelve self-contained PNGs named `jati-art-{left,front,right}-{idle,speech}.png`
 and the equivalent `oli` files. Custom images must be regular 8-bit-or-less PNGs
 up to 4096 pixels per side with bounded total compressed and decoded sizes.
@@ -54,7 +56,12 @@ Each view is a textured, world-space image mesh;
 the mouth is a locally blended patch and the lower face mesh moves with the jaw.
 The existing attention system chooses the gaze view; transitions align the face
 and leave the torso in place. The independent jaw/rounded/wide envelope drives
-the mouth even during a gaze transition and simultaneous speech. Use
+the mouth even during a gaze transition and simultaneous speech. The artwork
+mode morphs through intermediate gaze positions (aligned facial landmarks and
+a single alpha-correct dual-texture shader) and uses synchronized display
+presentation; Oli has a stronger jaw response and an independent optional
+microphone threshold (`--microphone-threshold` or F2), with a lower automatic
+artwork-mode threshold. Jati’s original mouth response is unchanged. Use
 `--demo --demo-overlap` for a synthetic, simultaneous-speech demonstration.
 This is a limited-angle prototype, not a fully rigged 3D replacement. Artwork
 mode does not yet support independently articulated arm gestures. It is mutually

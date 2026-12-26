@@ -31,6 +31,7 @@ pub(crate) enum Field {
     ChatGain,
     MicGain,
     Threshold,
+    MicThreshold,
     ChatDelay,
     MicDelay,
     ChatFormants,
@@ -48,7 +49,7 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Subtitle,
         Self::Date,
         Self::Christmas,
@@ -57,6 +58,7 @@ impl Field {
         Self::ChatGain,
         Self::MicGain,
         Self::Threshold,
+        Self::MicThreshold,
         Self::ChatDelay,
         Self::MicDelay,
         Self::ChatFormants,
@@ -75,7 +77,8 @@ impl Field {
             Self::Date => "Calendar date (YYYY-MM-DD)",
             Self::ChatGain => "Jati / ChatGPT gain",
             Self::MicGain => "Oli / microphone gain",
-            Self::Threshold => "Noise threshold (RMS)",
+            Self::Threshold => "Jati / base noise threshold (RMS)",
+            Self::MicThreshold => "Oli threshold (blank = auto)",
             Self::ChatDelay => "Jati mouth delay (ms)",
             Self::MicDelay => "Oli mouth delay (ms)",
             Self::ChatFormants => "Jati formant scale (next Prepare)",
@@ -99,6 +102,7 @@ impl Field {
             Self::ChatGain => "--browser-gain",
             Self::MicGain => "--microphone-gain",
             Self::Threshold => "--threshold",
+            Self::MicThreshold => "--microphone-threshold",
             Self::ChatDelay => "--browser-delay-ms",
             Self::MicDelay => "--microphone-delay-ms",
             Self::ChatFormants => "--browser-formant-scale",
@@ -118,6 +122,10 @@ impl Field {
             Self::ChatGain => options.browser_gain.to_string(),
             Self::MicGain => options.microphone_gain.to_string(),
             Self::Threshold => options.threshold.to_string(),
+            Self::MicThreshold => options
+                .microphone_threshold
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
             Self::ChatDelay => options.browser_delay_ms.to_string(),
             Self::MicDelay => options.microphone_delay_ms.to_string(),
             Self::ChatFormants => options.browser_formant_scale.to_string(),
@@ -150,7 +158,7 @@ impl Field {
     }
     fn parse(self, value: &str) -> Result<Options, String> {
         let flag = self.flag().ok_or("Not a text setting")?;
-        if self == Self::Date && value.trim().is_empty() {
+        if matches!(self, Self::Date | Self::MicThreshold) && value.trim().is_empty() {
             return Ok(Options::parse_from(["slofox"]));
         }
         let value = if self == Self::Subtitle {
@@ -190,6 +198,7 @@ impl Field {
             Self::ChatGain => options.browser_gain = parsed.browser_gain,
             Self::MicGain => options.microphone_gain = parsed.microphone_gain,
             Self::Threshold => options.threshold = parsed.threshold,
+            Self::MicThreshold => options.microphone_threshold = parsed.microphone_threshold,
             Self::ChatDelay => {
                 options.browser_delay_ms = parsed.browser_delay_ms;
                 if let Some(reader) = session.readers.get_mut(0) {

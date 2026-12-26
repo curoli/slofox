@@ -33,7 +33,7 @@ fn select_path(
 }
 
 fn profile(o: &Options, auto_camera: bool, overlay: bool) -> Value {
-    json!({"version":1,"browser_gain":o.browser_gain,"microphone_gain":o.microphone_gain,"threshold":o.threshold,"browser_delay_ms":o.browser_delay_ms,"microphone_delay_ms":o.microphone_delay_ms,"fps":o.fps,"mouth_mode":if o.mouth_mode==MouthMode::Formants{"formants"}else{"volume"},"browser_formant_scale":o.browser_formant_scale,"microphone_formant_scale":o.microphone_formant_scale,"audio_diagnostics":o.audio_diagnostics,"auto_camera":auto_camera,"portrait_preview":o.portrait_preview,"clean":!overlay})
+    json!({"version":1,"browser_gain":o.browser_gain,"microphone_gain":o.microphone_gain,"threshold":o.threshold,"microphone_threshold":o.microphone_threshold,"browser_delay_ms":o.browser_delay_ms,"microphone_delay_ms":o.microphone_delay_ms,"fps":o.fps,"mouth_mode":if o.mouth_mode==MouthMode::Formants{"formants"}else{"volume"},"browser_formant_scale":o.browser_formant_scale,"microphone_formant_scale":o.microphone_formant_scale,"audio_diagnostics":o.audio_diagnostics,"auto_camera":auto_camera,"portrait_preview":o.portrait_preview,"clean":!overlay})
 }
 const NUMERIC: &[(&str, &str)] = &[
     ("browser_gain", "browser-gain"),
@@ -63,6 +63,12 @@ fn apply(m: &ArgMatches, o: &mut Options, p: &Value) -> Result<(), String> {
             .ok_or_else(|| format!("Invalid saved {key}"))?;
         args.push(format!("--{flag}={value}"));
     }
+    if let Some(value) = p.get("microphone_threshold").filter(|v| !v.is_null()) {
+        if !value.is_number() {
+            return Err("Invalid saved microphone_threshold".into());
+        }
+        args.push(format!("--microphone-threshold={value}"));
+    }
     let mouth = p["mouth_mode"].as_str().ok_or("Invalid saved mouth mode")?;
     args.push(format!("--mouth-mode={mouth}"));
     for (key, flag) in BOOLEAN {
@@ -79,6 +85,7 @@ fn apply(m: &ArgMatches, o: &mut Options, p: &Value) -> Result<(), String> {
         browser_gain,
         microphone_gain,
         threshold,
+        microphone_threshold,
         browser_delay_ms,
         microphone_delay_ms,
         fps,
@@ -164,6 +171,23 @@ mod tests {
         ] {
             assert!(!text.contains(value));
         }
+    }
+    #[test]
+    fn old_tuning_profiles_remain_valid_and_new_mic_setting_roundtrips() {
+        let args = Options::command().get_matches_from(["slofox", "--cartoon-art"]);
+        let mut o = Options::from_arg_matches(&args).unwrap();
+        let saved = Options::parse_from(["slofox", "--microphone-threshold", "0.002"]);
+        let mut p = profile(&saved, false, true);
+        apply(&args, &mut o, &p).unwrap();
+        assert_eq!(o.microphone_threshold, Some(0.002));
+        p.as_object_mut().unwrap().remove("microphone_threshold");
+        apply(&args, &mut o, &p).unwrap();
+        assert_eq!(o.microphone_threshold, None);
+        let explicit =
+            Options::command().get_matches_from(["slofox", "--microphone-threshold", "0.003"]);
+        let mut o = Options::from_arg_matches(&explicit).unwrap();
+        apply(&explicit, &mut o, &profile(&saved, false, true)).unwrap();
+        assert_eq!(o.microphone_threshold, Some(0.003));
     }
     #[test]
     fn explicit_cli_overrides_saved_values() {

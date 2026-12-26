@@ -104,6 +104,8 @@ pub struct Options {
     pub microphone_formant_scale: f32,
     #[arg(long, default_value = "0.008", value_parser = threshold)]
     pub threshold: f32,
+    #[arg(long, value_parser = threshold, help = "Optional independent Oli/microphone RMS threshold; omit for automatic artwork tuning")]
+    pub microphone_threshold: Option<f32>,
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=2000))]
     pub browser_delay_ms: u64,
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=2000))]
@@ -137,6 +139,22 @@ pub struct Options {
     pub screenshot: Option<String>,
     #[arg(long, default_value_t = 5.0, value_parser = positive_float, help = "Elapsed seconds before capturing the screenshot")]
     pub screenshot_after: f32,
+}
+
+impl Options {
+    pub fn input_threshold(&self, host: usize) -> f32 {
+        if host == 0 {
+            self.threshold
+        } else {
+            self.microphone_threshold.unwrap_or({
+                if self.cartoon_art {
+                    self.threshold * 0.55
+                } else {
+                    self.threshold
+                }
+            })
+        }
+    }
 }
 
 fn calendar_date(value: &str) -> Result<chrono::NaiveDate, String> {
@@ -235,6 +253,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn independent_oli_threshold_preserves_jati_and_classic_defaults() {
+        let classic = Options::parse_from(["slofox"]);
+        assert_eq!(classic.input_threshold(0), classic.input_threshold(1));
+        let art = Options::parse_from(["slofox", "--cartoon-art"]);
+        assert_eq!(art.input_threshold(0), classic.input_threshold(0));
+        assert!(art.input_threshold(1) < art.input_threshold(0));
+        let explicit =
+            Options::parse_from(["slofox", "--cartoon-art", "--microphone-threshold", "0.002"]);
+        assert_eq!(explicit.input_threshold(0), classic.threshold);
+        assert_eq!(explicit.input_threshold(1), 0.002);
+        let mut jati = crate::audio::Envelope::default();
+        let mut oli = crate::audio::Envelope::default();
+        assert_eq!(
+            jati.update(0.006, art.browser_gain, art.input_threshold(0), 0.2)
+                .jaw_open,
+            0.0
+        );
+        assert!(
+            oli.update(0.006, art.microphone_gain, art.input_threshold(1), 0.2)
+                .jaw_open
+                > 0.05
+        );
+        assert!(Options::try_parse_from(["slofox", "--microphone-threshold", "-1"]).is_err());
+    }
     #[test]
     fn christmas_is_opt_in() {
         assert!(

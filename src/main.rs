@@ -169,6 +169,7 @@ fn main() -> ExitCode {
         eprintln!("Artwork avatars unavailable; using classic studio hosts.");
     }
     let initial_camera = options.camera_angle.index();
+    let present_mode = artwork_present_mode(options.cartoon_art);
     let session = Session {
         overlay: !options.clean,
         auto_camera: options.auto_camera,
@@ -201,12 +202,13 @@ fn main() -> ExitCode {
             primary_window: Some(Window {
                 title: "Slofox — Talk Show Studio".into(),
                 resolution: WindowResolution::new(1280, 720).with_scale_factor_override(1.0),
-                present_mode: bevy::window::PresentMode::AutoNoVsync,
+                present_mode,
                 ..default()
             }),
             ..default()
         }))
         .add_plugins(studio::art::register_bundled_art)
+        .add_plugins(MaterialPlugin::<studio::art::ArtMaterial>::default())
         .add_plugins(studio::cartoon::register_local_assets)
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
         .add_observer(studio::cartoon::bind_rig)
@@ -243,6 +245,7 @@ fn main() -> ExitCode {
                     studio::cartoon::animate,
                     studio::cartoon::refresh,
                     move_camera,
+                    update_present_mode,
                     studio::art::update,
                     overlay,
                     finish,
@@ -276,6 +279,25 @@ fn setup_overlay(mut commands: Commands, mut session: ResMut<Session>) {
             ..default()
         },
     ));
+}
+
+fn artwork_present_mode(active: bool) -> bevy::window::PresentMode {
+    if active {
+        bevy::window::PresentMode::AutoVsync
+    } else {
+        bevy::window::PresentMode::AutoNoVsync
+    }
+}
+fn update_present_mode(
+    session: Res<Session>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let desired = artwork_present_mode(session.options.cartoon_art);
+    if let Ok(mut window) = windows.single_mut()
+        && window.present_mode != desired
+    {
+        window.present_mode = desired;
+    }
 }
 
 fn pace_frames(session: Res<Session>, mut previous: Local<Option<Instant>>) {
@@ -370,10 +392,11 @@ fn update_audio(time: Res<Time>, mut session: ResMut<Session>) {
         } else {
             session.active_formant_scales[index]
         };
+        let threshold = session.options.input_threshold(index);
         if session.options.mouth_mode == MouthMode::Volume {
             features.formants = None;
             features.spectral = None;
-        } else if features.rms > session.options.threshold {
+        } else if features.rms > threshold {
             let description = features.selected_shape(scale).map_or_else(
                 || "volume fallback".to_owned(),
                 |(shape, source)| {
@@ -389,7 +412,6 @@ fn update_audio(time: Res<Time>, mut session: ResMut<Session>) {
             );
             session.statuses[index].push_str(&format!(" / {description}"));
         }
-        let threshold = session.options.threshold;
         session.levels[index] = features.rms;
         session.poses[index] = session.envelopes[index].update_features(
             features,

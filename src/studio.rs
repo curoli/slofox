@@ -879,6 +879,12 @@ fn host(
     root
 }
 
+type AvatarAssets<'w> = (
+    Option<Res<'w, cartoon::ModelFiles>>,
+    Option<Res<'w, AssetServer>>,
+    Option<ResMut<'w, Assets<art::ArtMaterial>>>,
+);
+
 pub fn setup(
     mut commands: Commands,
     signs: Res<slofox::signs::StudioSigns>,
@@ -886,7 +892,7 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    (files, assets): (Option<Res<cartoon::ModelFiles>>, Option<Res<AssetServer>>),
+    (files, assets, mut art_materials): AvatarAssets,
 ) {
     let cartoon_assets = if files.as_ref().is_some_and(|f| f.has_glb()) {
         assets.as_deref()
@@ -1016,9 +1022,10 @@ pub fn setup(
             index,
             cartoon_assets,
         );
-        if let (Some(config), Some(server)) = (
+        if let (Some(config), Some(server), Some(art_materials)) = (
             files.as_ref().and_then(|f| f.art.as_ref()),
             assets.as_deref(),
+            art_materials.as_deref_mut(),
         ) {
             art::spawn_host(
                 &mut commands,
@@ -1027,7 +1034,7 @@ pub fn setup(
                 config,
                 server,
                 &mut meshes,
-                &mut materials,
+                art_materials,
             );
         }
         let horizontal = if index == 0 { -0.76 } else { 0.76 };

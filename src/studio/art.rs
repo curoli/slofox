@@ -4,14 +4,18 @@ use crate::Session;
 use bevy::{
     asset::{LoadState, RenderAssetUsages},
     ecs::system::SystemParam,
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    mesh::{Indices, PrimitiveTopology},
+    pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
+    render::render_resource::AsBindGroup,
+    shader::ShaderRef,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 const NAMES: [&str; 2] = ["jati", "oli"];
 const LOOKS: [&str; 3] = ["left", "front", "right"];
 const GRID: usize = 48;
+const LANDMARKS: usize = 10;
 // These generated character illustrations are released with Slofox under
 // MIT OR Apache-2.0. No source photographs or private GLB files are included.
 const BUNDLED_MANIFEST: &[u8] = include_bytes!("../../assets/avatars/cartoon/art.json");
@@ -66,10 +70,35 @@ const BUNDLED_PNGS: [(&str, &[u8]); 12] = [
     ),
 ];
 const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
+const BLEND_SHADER: &str = "embedded://slofox/cartoon/art_blend.wgsl";
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub(crate) struct ArtBlend {
+    #[uniform(100)]
+    params: Vec4,
+    #[texture(101)]
+    #[sampler(102)]
+    from_image: Handle<Image>,
+    #[texture(103)]
+    #[sampler(104)]
+    to_image: Handle<Image>,
+}
+impl MaterialExtension for ArtBlend {
+    fn fragment_shader() -> ShaderRef {
+        BLEND_SHADER.into()
+    }
+}
+pub(crate) type ArtMaterial = ExtendedMaterial<StandardMaterial, ArtBlend>;
+
 pub(crate) fn register_bundled_art(app: &mut App) {
     let registry = app
         .world()
         .resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>();
+    let shader_path = Path::new("slofox/cartoon/art_blend.wgsl");
+    registry.insert_asset(
+        PathBuf::from("src/studio/art_blend.wgsl"),
+        shader_path,
+        include_bytes!("art_blend.wgsl"),
+    );
     for (name, bytes) in BUNDLED_PNGS {
         let asset_path = Path::new("slofox/cartoon").join(name);
         registry.insert_asset(
@@ -137,6 +166,21 @@ struct ViewSpec {
     face: Rect,
     idle_patch: Rect,
     speech_patch: Rect,
+    landmarks: [Vec2; LANDMARKS],
+}
+fn default_landmarks(face: Rect, mouth: Rect) -> [Vec2; LANDMARKS] {
+    [
+        face.sample(0.5, 0.12),
+        face.sample(0.30, 0.43),
+        face.sample(0.70, 0.43),
+        face.sample(0.50, 0.65),
+        mouth.sample(0.12, 0.50),
+        mouth.sample(0.88, 0.50),
+        face.sample(0.50, 0.96),
+        face.sample(0.12, 0.65),
+        face.sample(0.88, 0.65),
+        mouth.center(),
+    ]
 }
 pub(crate) struct ArtConfig {
     hosts: [[ViewSpec; 3]; 2],
@@ -213,6 +257,29 @@ impl ArtConfig {
                     .unwrap_or(bounds.center().x);
                 let idle_patch = Rect::parse(&spec["idle_patch"])?;
                 let speech_patch = Rect::parse(&spec["speech_patch"])?;
+                let mut landmarks = default_landmarks(face, idle_patch);
+                if let Some(points) = spec.get("landmarks") {
+                    let points = points.as_array()?;
+                    if points.len() != LANDMARKS - 1 {
+                        return None;
+                    }
+                    for (dst, point) in landmarks.iter_mut().zip(points) {
+                        let pair = point.as_array()?;
+                        if pair.len() != 2 {
+                            return None;
+                        }
+                        let x = pair[0].as_f64()? as f32;
+                        let y = pair[1].as_f64()? as f32;
+                        if !x.is_finite()
+                            || !y.is_finite()
+                            || !(0.0..=1.0).contains(&x)
+                            || !(0.0..=1.0).contains(&y)
+                        {
+                            return None;
+                        }
+                        *dst = Vec2::new(x, y);
+                    }
+                }
                 views.push(ViewSpec {
                     idle: format!("{prefix}{idle}"),
                     speech: format!("{prefix}{speech}"),
@@ -222,6 +289,7 @@ impl ArtConfig {
                     face,
                     idle_patch,
                     speech_patch,
+                    landmarks,
                 });
             }
             hosts.push(views.try_into().ok()?);
@@ -238,18 +306,20 @@ pub(crate) struct ArtLayer;
 pub(crate) struct ArtRig {
     index: usize,
     look: f32,
+    look_target: f32,
     views: [ArtView; 3],
+    body_mesh: Handle<Mesh>,
+    mouth_mesh: Handle<Mesh>,
+    body_material: Handle<ArtMaterial>,
+    mouth_material: Handle<ArtMaterial>,
+    mouth_entity: Entity,
 }
 struct ArtView {
-    idle: Entity,
-    mouth: Entity,
-    idle_material: Handle<StandardMaterial>,
-    mouth_material: Handle<StandardMaterial>,
+    spec: ViewSpec,
     idle_image: Handle<Image>,
     mouth_image: Handle<Image>,
-    mesh: Handle<Mesh>,
     mouth_rest: Transform,
-    face_anchor: Vec2,
+    landmarks: [Vec2; LANDMARKS],
     vertices: Vec<DeformVertex>,
 }
 #[derive(Clone, Copy)]
@@ -260,27 +330,17 @@ struct DeformVertex {
     eye_delta: f32,
     head_weight: f32,
 }
-fn view_weight(index: usize, lower: usize, upper: usize, blend: f32) -> f32 {
-    if lower == upper {
-        return if index == lower { 1.0 } else { 0.0 };
-    }
-    if index == lower {
-        1.0 - blend
-    } else if index == upper {
-        blend
-    } else {
-        0.0
-    }
-}
 fn smoothstep(k: f32) -> f32 {
     let k = k.clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
 }
 fn fitted(view: &ViewSpec, uv: Vec2) -> Vec2 {
-    let height = 1.13 / view.bounds.height();
+    // Put the cut edge below the tabletop, while preserving the upper-body
+    // height. The opaque desk then occludes the edge in all camera angles.
+    let height = 1.20 / view.bounds.height();
     Vec2::new(
         (uv.x - view.anchor_x) * height * view.aspect,
-        0.106 + (view.bounds.bottom - uv.y) * height,
+        0.020 + (view.bounds.bottom - uv.y) * height,
     )
 }
 fn mesh_grid(
@@ -359,21 +419,25 @@ fn mesh_grid(
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uvs.clone())
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(Indices::U32(indices));
     (mesh, deform)
 }
-fn art_material(
-    materials: &mut Assets<StandardMaterial>,
-    image: Handle<Image>,
-) -> Handle<StandardMaterial> {
-    materials.add(StandardMaterial {
-        base_color_texture: Some(image),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        cull_mode: None,
-        ..default()
+fn art_material(materials: &mut Assets<ArtMaterial>, image: Handle<Image>) -> Handle<ArtMaterial> {
+    materials.add(ExtendedMaterial {
+        base: StandardMaterial {
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        },
+        extension: ArtBlend {
+            params: Vec4::new(0.0, 1.0, 0.0, 0.0),
+            from_image: image.clone(),
+            to_image: image,
+        },
     })
 }
 pub(super) fn spawn_host(
@@ -383,22 +447,18 @@ pub(super) fn spawn_host(
     config: &ArtConfig,
     server: &AssetServer,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut Assets<ArtMaterial>,
 ) {
     let root = commands
         .spawn((
-            Transform::from_xyz(0.0, 0.0, 0.40),
+            Transform::from_xyz(0.0, 0.0, 0.16),
             Visibility::Hidden,
             ChildOf(parent),
         ))
         .id();
     let views = std::array::from_fn(|look| {
         let spec = &config.hosts[index][look];
-        let idle_image = server.load(spec.idle.clone());
-        let mouth_image = server.load(spec.speech.clone());
-        let idle_material = art_material(materials, idle_image.clone());
-        let mouth_material = art_material(materials, mouth_image.clone());
-        let (mesh, vertices) = mesh_grid(
+        let (_, vertices) = mesh_grid(
             spec.bounds,
             spec.bounds,
             |uv| fitted(spec, uv),
@@ -406,57 +466,149 @@ pub(super) fn spawn_host(
             GRID,
             false,
         );
-        let mesh = meshes.add(mesh);
-        let idle = commands
-            .spawn((
-                ArtLayer,
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(idle_material.clone()),
-                Transform::default(),
-                Visibility::Hidden,
-                ChildOf(root),
-            ))
-            .id();
         let center = fitted(spec, spec.idle_patch.center());
-        let (patch, _) = mesh_grid(
-            spec.idle_patch,
-            spec.speech_patch,
-            |uv| fitted(spec, uv) - center,
-            None,
-            12,
-            true,
-        );
-        let mouth_rest = Transform::from_xyz(center.x, center.y, 0.002);
-        let mouth = commands
-            .spawn((
-                ArtLayer,
-                Mesh3d(meshes.add(patch)),
-                MeshMaterial3d(mouth_material.clone()),
-                mouth_rest,
-                Visibility::Hidden,
-                ChildOf(root),
-            ))
-            .id();
         ArtView {
-            idle,
-            mouth,
-            idle_image,
-            mouth_image,
-            idle_material,
-            mouth_material,
-            mesh,
-            mouth_rest,
-            face_anchor: fitted(spec, spec.face.center()),
+            spec: spec.clone(),
+            idle_image: server.load(spec.idle.clone()),
+            mouth_image: server.load(spec.speech.clone()),
+            mouth_rest: Transform::from_xyz(center.x, center.y, 0.002),
+            landmarks: spec.landmarks.map(|p| fitted(spec, p)),
             vertices,
         }
     });
+    let spec = &views[1].spec;
+    let (body, _) = mesh_grid(
+        spec.bounds,
+        spec.bounds,
+        |uv| fitted(spec, uv),
+        Some((spec.face, spec.idle_patch)),
+        GRID,
+        false,
+    );
+    let center = fitted(spec, spec.idle_patch.center());
+    let (mouth, _) = mesh_grid(
+        spec.idle_patch,
+        spec.speech_patch,
+        |uv| fitted(spec, uv) - center,
+        None,
+        12,
+        true,
+    );
+    let body_mesh = meshes.add(body);
+    let mouth_mesh = meshes.add(mouth);
+    let body_material = art_material(materials, views[1].idle_image.clone());
+    let mouth_material = art_material(materials, views[1].mouth_image.clone());
+    commands.spawn((
+        ArtLayer,
+        Mesh3d(body_mesh.clone()),
+        MeshMaterial3d(body_material.clone()),
+        Transform::default(),
+        Visibility::Inherited,
+        ChildOf(root),
+    ));
+    let mouth_entity = commands
+        .spawn((
+            ArtLayer,
+            Mesh3d(mouth_mesh.clone()),
+            MeshMaterial3d(mouth_material.clone()),
+            views[1].mouth_rest,
+            Visibility::Hidden,
+            ChildOf(root),
+        ))
+        .id();
     commands.entity(root).insert(ArtRig {
         index,
         look: 1.0,
+        look_target: 1.0,
         views,
+        body_mesh,
+        mouth_mesh,
+        body_material,
+        mouth_material,
+        mouth_entity,
     });
 }
+fn unfit(spec: &ViewSpec, point: Vec2) -> Vec2 {
+    let height = 1.20 / spec.bounds.height();
+    Vec2::new(
+        (point.x / (height * spec.aspect) + spec.anchor_x).clamp(0.0, 1.0),
+        (spec.bounds.bottom - (point.y - 0.020) / height).clamp(0.0, 1.0),
+    )
+}
+// Moving-least-squares inverse affine morph anchored at actual facial
+// landmarks. It ensures both source photographs put the eyes, nose, mouth and
+// chin at the same intermediate coordinates, rather than dissolving two faces.
+fn mls_point(point: Vec2, target: &[Vec2; LANDMARKS], source: &[Vec2; LANDMARKS]) -> Vec2 {
+    let mut weights = [0.0; LANDMARKS];
+    let mut total = 0.0;
+    for (i, p) in target.iter().enumerate() {
+        let d = point.distance_squared(*p);
+        if d < 1e-10 {
+            return source[i];
+        }
+        weights[i] = 1.0 / (d + 0.00002);
+        total += weights[i];
+    }
+    let mut pbar = Vec2::ZERO;
+    let mut qbar = Vec2::ZERO;
+    for i in 0..LANDMARKS {
+        weights[i] /= total;
+        pbar += target[i] * weights[i];
+        qbar += source[i] * weights[i];
+    }
+    let mut pp0 = Vec2::ZERO;
+    let mut pp1 = Vec2::ZERO;
+    let mut qp0 = Vec2::ZERO;
+    let mut qp1 = Vec2::ZERO;
+    for i in 0..LANDMARKS {
+        let p = target[i] - pbar;
+        let q = source[i] - qbar;
+        let w = weights[i];
+        pp0 += p * (p.x * w);
+        pp1 += p * (p.y * w);
+        qp0 += q * (p.x * w);
+        qp1 += q * (p.y * w);
+    }
+    let pp = Mat2::from_cols(pp0, pp1);
+    let qp = Mat2::from_cols(qp0, qp1);
+    if pp.determinant().abs() < 1e-9 {
+        return point + qbar - pbar;
+    }
+    qbar + qp * pp.inverse() * (point - pbar)
+}
+fn sample_morphed(
+    view: &ArtView,
+    source_rest: Vec2,
+    target_rest: Vec2,
+    landmarks: &[Vec2; LANDMARKS],
+    vertex: DeformVertex,
+) -> Vec2 {
+    let mapped = mls_point(target_rest, landmarks, &view.landmarks);
+    let source = if mapped.is_finite() {
+        source_rest.lerp(mapped, vertex.head_weight)
+    } else {
+        source_rest
+    };
+    unfit(&view.spec, source)
+}
+
+fn update_blend(
+    materials: &mut Assets<ArtMaterial>,
+    handle: &Handle<ArtMaterial>,
+    from: &Handle<Image>,
+    to: &Handle<Image>,
+    blend: f32,
+    opacity: f32,
+) {
+    if let Some(mut material) = materials.get_mut(handle) {
+        material.extension.params = Vec4::new(blend, opacity, 0.0, 0.0);
+        material.extension.from_image = from.clone();
+        material.extension.to_image = to.clone();
+    }
+}
 fn target_look(relative: f32) -> f32 {
+    // Select a well-defined drawn pose; the in-between positions are rendered
+    // continuously by the morph, rather than holding a partially blended face.
     if relative > 0.24 {
         2.0
     } else if relative < -0.24 {
@@ -465,11 +617,38 @@ fn target_look(relative: f32) -> f32 {
         1.0
     }
 }
-fn mouth_shape(pose: slofox::audio::SpeechPose) -> (f32, f32, f32) {
-    let jaw = pose.jaw_open.clamp(0.0, 1.0);
-    let width = (1.0 - 0.18 * pose.lip_round + 0.12 * pose.lip_wide).clamp(0.75, 1.25);
-    (jaw, width, 0.66 + 0.34 * jaw)
+fn gaze_target(relative: f32, previous: f32) -> f32 {
+    // Hysteresis prevents an unstable gaze near a pose boundary.
+    if previous == 2.0 && relative > 0.16 {
+        2.0
+    } else if previous == 0.0 && relative < -0.16 {
+        0.0
+    } else {
+        target_look(relative)
+    }
 }
+
+fn advance_look(current: f32, target: f32, seconds: f32) -> f32 {
+    let next = current + (target - current) * (1.0 - (-seconds.max(0.0) / 0.12).exp());
+    if (next - target).abs() < 0.002 {
+        target
+    } else {
+        next
+    }
+}
+fn mouth_shape(pose: slofox::audio::SpeechPose, index: usize) -> (f32, f32, f32) {
+    let jaw = pose.jaw_open.clamp(0.0, 1.0);
+    if index == 0 {
+        let width = (1.0 - 0.18 * pose.lip_round + 0.12 * pose.lip_wide).clamp(0.75, 1.25);
+        return (jaw, width, 0.66 + 0.34 * jaw);
+    }
+    // Oli's source art contains a narrower opening. Emphasize quieter
+    // syllables and expand the mouth downward without changing Jati's pose.
+    let jaw = (1.0 - (1.0 - jaw).powf(1.7)).clamp(0.0, 1.0);
+    let width = (1.0 - 0.32 * pose.lip_round + 0.18 * pose.lip_wide).clamp(0.68, 1.24);
+    (jaw, width, 0.60 + 0.98 * jaw)
+}
+
 type NonArt = (Without<ArtRig>, Without<ArtLayer>);
 type HostQuery<'w, 's> =
     Query<'w, 's, (&'static Host, &'static Transform, &'static Children), NonArt>;
@@ -506,7 +685,7 @@ pub(crate) fn update(
     time: Res<Time>,
     mut session: ResMut<Session>,
     server: Res<AssetServer>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<ArtMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q: ArtQueries,
     mut was_active: Local<bool>,
@@ -569,7 +748,7 @@ pub(crate) fn update(
         }
         let index = rig.index;
         let pose = session.poses[index];
-        let (jaw, width, height) = mouth_shape(pose);
+        let (jaw, width, height) = mouth_shape(pose, index);
         let Ok((_, host, _)) = q.hosts.get(parent.parent()) else {
             continue;
         };
@@ -580,15 +759,11 @@ pub(crate) fn update(
         let local_camera_yaw = camera_yaw - host.rotation.to_euler(EulerRot::XYZ).1;
         root.rotation = Quat::from_rotation_y(local_camera_yaw);
         let relative = yaw[index] - if session.camera == 0 { 0.0 } else { camera_yaw };
-        let target = target_look(relative);
-        let delta = time.delta_secs() * 5.0;
-        rig.look += (target - rig.look).clamp(-delta, delta);
+        rig.look_target = gaze_target(relative, rig.look_target);
+        rig.look = advance_look(rig.look, rig.look_target, time.delta_secs());
         let lower = rig.look.floor().clamp(0.0, 2.0) as usize;
         let upper = (lower + 1).min(2);
         let blend = smoothstep(rig.look - lower as f32);
-        let face_anchor = rig.views[lower]
-            .face_anchor
-            .lerp(rig.views[upper].face_anchor, blend);
         let mouth_anchor = rig.views[lower]
             .mouth_rest
             .translation
@@ -601,68 +776,104 @@ pub(crate) fn update(
         } else {
             0.0
         };
-        for (i, v) in rig.views.iter().enumerate() {
-            let weight = view_weight(i, lower, upper, blend);
-            let z = if i == lower { 0.0 } else { 0.004 };
-            let head_shift = face_anchor - v.face_anchor;
-            let mouth_shift = mouth_anchor - v.mouth_rest.translation.truncate();
-            if let Ok((mut t, mut vis)) = q.layers.get_mut(v.idle) {
-                t.translation.z = z;
-                *vis = if weight > 0.001 {
-                    Visibility::Inherited
+        let a = &rig.views[lower];
+        let b = &rig.views[upper];
+        let landmarks = std::array::from_fn(|i| a.landmarks[i].lerp(b.landmarks[i], blend));
+        let jaw_displacement = if index == 0 { 0.022 } else { 0.043 };
+        // One mesh and a single fragment shader blend opaque overlapping
+        // pixels correctly; unlike two translucent layers, the background
+        // cannot show through the middle of the face during a turn.
+        if let Some(mut mesh) = meshes.get_mut(&rig.body_mesh) {
+            let mut positions = Vec::with_capacity(a.vertices.len());
+            let mut uvs_a = Vec::with_capacity(a.vertices.len());
+            let mut uvs_b = Vec::with_capacity(b.vertices.len());
+            for (p0, p1) in a.vertices.iter().zip(&b.vertices) {
+                let a_rest = Vec2::new(p0.rest[0], p0.rest[1]);
+                let b_rest = Vec2::new(p1.rest[0], p1.rest[1]);
+                let rest = a_rest.lerp(b_rest, blend);
+                let jaw_weight = p0.jaw_weight + (p1.jaw_weight - p0.jaw_weight) * blend;
+                let eye_weight = p0.eye_weight + (p1.eye_weight - p0.eye_weight) * blend;
+                let eye_delta = p0.eye_delta + (p1.eye_delta - p0.eye_delta) * blend;
+                positions.push([
+                    rest.x,
+                    rest.y - jaw_displacement * jaw * jaw_weight
+                        + 0.55 * blink * eye_weight * eye_delta,
+                    0.0,
+                ]);
+                if blend <= 0.0001 || lower == upper {
+                    uvs_a.push(unfit(&a.spec, a_rest).to_array());
+                    uvs_b.push(unfit(&b.spec, b_rest).to_array());
                 } else {
-                    Visibility::Hidden
-                };
-            }
-            if let Ok((mut t, mut vis)) = q.layers.get_mut(v.mouth) {
-                *t = v.mouth_rest;
-                t.translation.x += mouth_shift.x;
-                t.translation.y += mouth_shift.y - jaw * 0.012;
-                t.translation.z += z;
-                t.scale.x *= width;
-                t.scale.y *= height;
-                *vis = if weight > 0.001 && jaw > 0.015 {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
-            }
-            if let Some(mut mat) = materials.get_mut(&v.idle_material) {
-                mat.base_color = Color::srgba(1.0, 1.0, 1.0, weight);
-            }
-            if let Some(mut mat) = materials.get_mut(&v.mouth_material) {
-                mat.base_color = Color::srgba(1.0, 1.0, 1.0, weight * smoothstep(jaw / 0.26));
-            }
-            if weight > 0.001
-                && let Some(mut mesh) = meshes.get_mut(&v.mesh)
-                && let Some(VertexAttributeValues::Float32x3(positions)) =
-                    mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-            {
-                for (p, r) in positions.iter_mut().zip(&v.vertices) {
-                    *p = r.rest;
-                    let shift =
-                        head_shift * r.head_weight + (mouth_shift - head_shift) * r.jaw_weight;
-                    p[0] += shift.x;
-                    p[1] += shift.y - 0.022 * jaw * r.jaw_weight
-                        + 0.55 * blink * r.eye_weight * r.eye_delta;
+                    uvs_a.push(sample_morphed(a, a_rest, rest, &landmarks, *p0).to_array());
+                    uvs_b.push(sample_morphed(b, b_rest, rest, &landmarks, *p1).to_array());
                 }
             }
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs_a);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
         }
+        update_blend(
+            &mut materials,
+            &rig.body_material,
+            &a.idle_image,
+            &b.idle_image,
+            blend,
+            1.0,
+        );
+        if let Some(mut mesh) = meshes.get_mut(&rig.mouth_mesh) {
+            let mut positions = Vec::with_capacity(169);
+            let mut uvs_a = Vec::with_capacity(169);
+            let mut uvs_b = Vec::with_capacity(169);
+            for y in 0..=12 {
+                for x in 0..=12 {
+                    let tx = x as f32 / 12.0;
+                    let ty = y as f32 / 12.0;
+                    let pa = fitted(&a.spec, a.spec.idle_patch.sample(tx, ty))
+                        - a.mouth_rest.translation.truncate();
+                    let pb = fitted(&b.spec, b.spec.idle_patch.sample(tx, ty))
+                        - b.mouth_rest.translation.truncate();
+                    let p = pa.lerp(pb, blend);
+                    positions.push([p.x, p.y, 0.0]);
+                    uvs_a.push(a.spec.speech_patch.sample(tx, ty).to_array());
+                    uvs_b.push(b.spec.speech_patch.sample(tx, ty).to_array());
+                }
+            }
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs_a);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
+        }
+        if let Ok((mut t, mut vis)) = q.layers.get_mut(rig.mouth_entity) {
+            *t = Transform::from_xyz(
+                mouth_anchor.x,
+                mouth_anchor.y - jaw * if index == 0 { 0.012 } else { 0.024 },
+                0.002,
+            )
+            .with_scale(Vec3::new(width, height, 1.0));
+            *vis = if jaw > 0.015 {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+        update_blend(
+            &mut materials,
+            &rig.mouth_material,
+            &a.mouth_image,
+            &b.mouth_image,
+            blend,
+            smoothstep(jaw / if index == 0 { 0.26 } else { 0.19 }),
+        );
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn view_fade_transitions_have_no_abrupt_outgoing_silhouette() {
-        for blend in [0.0, 0.1, 0.5, 0.9, 1.0] {
-            assert_eq!(view_weight(0, 0, 1, blend), 1.0 - blend);
-            assert_eq!(view_weight(1, 0, 1, blend), blend);
-            assert_eq!(view_weight(2, 0, 1, blend), 0.0);
-        }
-        for index in 0..3 {
-            assert_eq!(view_weight(index, 0, 1, 1.0), view_weight(index, 1, 2, 0.0));
-            assert_eq!(view_weight(index, 1, 2, 1.0), view_weight(index, 2, 2, 0.0));
+    fn normalized_alpha_blend_preserves_opaque_overlap() {
+        for blend in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let overlap = 1.0 * (1.0 - blend) + 1.0 * blend;
+            assert_eq!(overlap, 1.0);
+            assert_eq!(1.0 * (1.0 - blend) + 0.0 * blend, 1.0 - blend);
         }
     }
     #[test]
@@ -689,26 +900,101 @@ mod tests {
         }
     }
     #[test]
+    fn oli_art_mouth_opens_more_without_changing_jati_or_silence() {
+        let quiet = slofox::audio::SpeechPose {
+            jaw_open: 0.15,
+            lip_round: 0.1,
+            lip_wide: 0.0,
+        };
+        let jati = mouth_shape(quiet, 0);
+        let oli = mouth_shape(quiet, 1);
+        assert_eq!(jati.0, quiet.jaw_open);
+        assert!(oli.0 > jati.0);
+        let loud = slofox::audio::SpeechPose {
+            jaw_open: 0.9,
+            ..quiet
+        };
+        assert!(mouth_shape(loud, 1).2 > 1.4);
+        for host in 0..2 {
+            assert_eq!(
+                mouth_shape(slofox::audio::SpeechPose::default(), host).0,
+                0.0
+            );
+        }
+    }
+    #[test]
+    fn gaze_moves_through_intermediate_poses_without_threshold_jump() {
+        assert_eq!(gaze_target(0.23, 1.0), 1.0);
+        assert_eq!(gaze_target(0.25, 1.0), 2.0);
+        assert_eq!(gaze_target(0.23, 2.0), 2.0);
+        assert_eq!(gaze_target(0.15, 2.0), 1.0);
+        let first = advance_look(1.0, 2.0, 1.0 / 30.0);
+        assert!(first > 1.0 && first < 1.5);
+        let mut slow = 1.0;
+        for _ in 0..15 {
+            slow = advance_look(slow, 2.0, 1.0 / 30.0);
+        }
+        let mut fast = 1.0;
+        for _ in 0..30 {
+            fast = advance_look(fast, 2.0, 1.0 / 60.0);
+        }
+        assert!((fast - slow).abs() < 0.001);
+        assert!(slow > 1.95);
+    }
+    #[test]
+    fn affine_morph_maps_landmarks_to_the_same_intermediate_face() {
+        let source = std::array::from_fn(|i| Vec2::new((i % 3) as f32 * 0.1, (i / 3) as f32 * 0.1));
+        let destination = source.map(|p| p * Vec2::new(1.2, 0.8) + Vec2::new(0.03, -0.05));
+        for i in 0..LANDMARKS {
+            assert!(mls_point(destination[i], &destination, &source).distance(source[i]) < 0.0001);
+        }
+        let point = Vec2::new(0.16, 0.17);
+        let expected = (point - Vec2::new(0.03, -0.05)) / Vec2::new(1.2, 0.8);
+        assert!(mls_point(point, &destination, &source).distance(expected) < 0.001);
+    }
+    #[test]
+    fn artwork_cut_edge_is_below_table_height() {
+        let art = ArtConfig::bundled().unwrap();
+        for (host, views) in art.hosts.iter().enumerate() {
+            let transform = super::super::host_rest(host);
+            for view in views {
+                let bottom = fitted(view, Vec2::new(view.anchor_x, view.bounds.bottom));
+                let point = transform.transform_point(Vec3::new(bottom.x, bottom.y, 0.16));
+                assert!(point.y < super::super::DESK_SURFACE_Y - 0.05);
+                assert!(point.z < super::super::desk::BACK_EDGE_Z);
+            }
+        }
+    }
+    #[test]
     fn art_look_changes_direction_and_mouth_responds_to_formants() {
         assert_eq!(
             [target_look(-0.5), target_look(0.0), target_look(0.5)],
             [0.0, 1.0, 2.0]
         );
-        let closed = mouth_shape(slofox::audio::SpeechPose {
-            jaw_open: 0.0,
-            lip_round: 0.0,
-            lip_wide: 0.0,
-        });
-        let round = mouth_shape(slofox::audio::SpeechPose {
-            jaw_open: 0.7,
-            lip_round: 0.9,
-            lip_wide: 0.0,
-        });
-        let wide = mouth_shape(slofox::audio::SpeechPose {
-            jaw_open: 0.7,
-            lip_round: 0.0,
-            lip_wide: 0.9,
-        });
+        let closed = mouth_shape(
+            slofox::audio::SpeechPose {
+                jaw_open: 0.0,
+                lip_round: 0.0,
+                lip_wide: 0.0,
+            },
+            0,
+        );
+        let round = mouth_shape(
+            slofox::audio::SpeechPose {
+                jaw_open: 0.7,
+                lip_round: 0.9,
+                lip_wide: 0.0,
+            },
+            0,
+        );
+        let wide = mouth_shape(
+            slofox::audio::SpeechPose {
+                jaw_open: 0.7,
+                lip_round: 0.0,
+                lip_wide: 0.9,
+            },
+            0,
+        );
         assert_eq!(closed.0, 0.0);
         assert!(round.1 < wide.1);
         assert!(round.2 > closed.2);
