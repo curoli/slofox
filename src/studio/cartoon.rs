@@ -1,5 +1,5 @@
 //! Optional local 3D head assets. The existing studio/body rig is retained.
-//! No portrait or personalised model is bundled in the normal application.
+//! Personal GLB models remain external; the approved artwork is embedded.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -53,22 +53,37 @@ impl ModelFiles {
                 })
                 .map(|p| p.join("slofox/cartoon-models"))
         };
+        let explicit = directory.is_some();
+        let fallback = || Self {
+            art: if explicit {
+                None
+            } else {
+                super::art::ArtConfig::bundled()
+            },
+            ..Self::default()
+        };
         let candidate = directory.map(Path::to_path_buf).or_else(default_directory);
         let Some(candidate) = candidate else {
-            return Self::default();
+            return fallback();
         };
         let Ok(directory) = fs::canonicalize(&candidate) else {
-            return Self::default();
+            return fallback();
         };
         if directory.to_str().is_none() {
-            return Self::default();
+            return fallback();
         }
         let has_glb = FILES
             .iter()
             .all(|name| validate_model(&directory.join(name)).is_ok());
-        let art = super::art::ArtConfig::load(&directory);
+        let art = super::art::ArtConfig::load(&directory).or_else(|| {
+            if explicit {
+                None
+            } else {
+                super::art::ArtConfig::bundled()
+            }
+        });
         if !has_glb && art.is_none() {
-            return Self::default();
+            return fallback();
         }
         Self {
             directory: Some(directory),

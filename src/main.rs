@@ -210,6 +210,7 @@ fn main() -> ExitCode {
             }),
             ..default()
         }))
+        .add_plugins(studio::art::register_bundled_art)
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
         .add_observer(studio::cartoon::bind_rig)
         .add_systems(First, pace_frames)

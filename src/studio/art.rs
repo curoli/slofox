@@ -8,10 +8,82 @@ use bevy::{
     prelude::*,
 };
 use serde_json::Value;
-use std::{fs, io::Read, path::Path};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
 const NAMES: [&str; 2] = ["jati", "oli"];
 const LOOKS: [&str; 3] = ["left", "front", "right"];
 const GRID: usize = 48;
+// These generated character illustrations are released with Slofox under
+// MIT OR Apache-2.0. No source photographs or private GLB files are included.
+const BUNDLED_MANIFEST: &[u8] = include_bytes!("../../assets/avatars/cartoon/art.json");
+const BUNDLED_PNGS: [(&str, &[u8]); 12] = [
+    (
+        "jati-art-left-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-left-idle.png"),
+    ),
+    (
+        "jati-art-left-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-left-speech.png"),
+    ),
+    (
+        "jati-art-front-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-front-idle.png"),
+    ),
+    (
+        "jati-art-front-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-front-speech.png"),
+    ),
+    (
+        "jati-art-right-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-right-idle.png"),
+    ),
+    (
+        "jati-art-right-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-right-speech.png"),
+    ),
+    (
+        "oli-art-left-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-left-idle.png"),
+    ),
+    (
+        "oli-art-left-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-left-speech.png"),
+    ),
+    (
+        "oli-art-front-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-front-idle.png"),
+    ),
+    (
+        "oli-art-front-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-front-speech.png"),
+    ),
+    (
+        "oli-art-right-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-right-idle.png"),
+    ),
+    (
+        "oli-art-right-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-right-speech.png"),
+    ),
+];
+const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
+pub(crate) fn register_bundled_art(app: &mut App) {
+    let registry = app
+        .world()
+        .resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>();
+    for (name, bytes) in BUNDLED_PNGS {
+        let asset_path = Path::new("slofox/cartoon").join(name);
+        registry.insert_asset(
+            PathBuf::from("assets/avatars/cartoon").join(name),
+            &asset_path,
+            bytes,
+        );
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Rect {
     left: f32,
@@ -81,7 +153,10 @@ fn png_dimensions(path: &Path) -> Option<(u32, u32)> {
     }
     let mut header = [0u8; 24];
     file.read_exact(&mut header).ok()?;
-    if &header[..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" {
+    png_header_dimensions(&header)
+}
+fn png_header_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() < 24 || &header[..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" {
         return None;
     }
     let w = u32::from_be_bytes(header[16..20].try_into().ok()?);
@@ -94,7 +169,22 @@ impl ArtConfig {
         if fs::metadata(&manifest).ok()?.len() > 32 * 1024 {
             return None;
         }
-        let json: Value = serde_json::from_slice(&fs::read(manifest).ok()?).ok()?;
+        Self::parse(&fs::read(manifest).ok()?, "", |name| {
+            png_dimensions(&directory.join(name))
+        })
+    }
+    pub(crate) fn bundled() -> Option<Self> {
+        Self::parse(BUNDLED_MANIFEST, BUNDLED_PREFIX, |name| {
+            let (_, bytes) = BUNDLED_PNGS.iter().find(|(file, _)| *file == name)?;
+            png_header_dimensions(bytes)
+        })
+    }
+    fn parse(
+        manifest: &[u8],
+        prefix: &str,
+        dimensions: impl Fn(&str) -> Option<(u32, u32)>,
+    ) -> Option<Self> {
+        let json: Value = serde_json::from_slice(manifest).ok()?;
         if json["version"].as_u64() != Some(1) {
             return None;
         }
@@ -106,8 +196,9 @@ impl ArtConfig {
                 // Fixed local filenames only; never read paths from the manifest.
                 let idle = format!("{name}-art-{look}-idle.png");
                 let speech = format!("{name}-art-{look}-speech.png");
-                let (w, h) = png_dimensions(&directory.join(&idle))?;
-                png_dimensions(&directory.join(&speech))?;
+                let (w, h) = dimensions(&idle)?;
+                // Separate speech artwork can be cropped independently.
+                dimensions(&speech)?;
                 let bounds = Rect::parse(&spec["bounds"])?;
                 if bounds.height() < 0.35 {
                     return None;
@@ -121,8 +212,8 @@ impl ArtConfig {
                 let idle_patch = Rect::parse(&spec["idle_patch"])?;
                 let speech_patch = Rect::parse(&spec["speech_patch"])?;
                 views.push(ViewSpec {
-                    idle,
-                    speech,
+                    idle: format!("{prefix}{idle}"),
+                    speech: format!("{prefix}{speech}"),
                     aspect: w as f32 / h as f32,
                     anchor_x,
                     bounds,
@@ -553,6 +644,29 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bundled_art_has_all_six_valid_views_and_twelve_images() {
+        let art = ArtConfig::bundled().expect("bundled illustrations must be valid");
+        for host in &art.hosts {
+            for view in host {
+                assert!(view.idle.starts_with(BUNDLED_PREFIX));
+                assert!(view.speech.starts_with(BUNDLED_PREFIX));
+            }
+        }
+        for (_, bytes) in BUNDLED_PNGS {
+            assert!(
+                Image::from_buffer(
+                    bytes,
+                    bevy::image::ImageType::Extension("png"),
+                    bevy::image::CompressedImageFormats::NONE,
+                    true,
+                    bevy::image::ImageSampler::linear(),
+                    RenderAssetUsages::default()
+                )
+                .is_ok()
+            );
+        }
+    }
     #[test]
     fn art_look_changes_direction_and_mouth_responds_to_formants() {
         assert_eq!(

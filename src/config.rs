@@ -50,7 +50,7 @@ pub struct Options {
     #[arg(
         long,
         conflicts_with = "cartoon_avatars",
-        help = "Use the optional artwork-based 2.5D avatars"
+        help = "Use the bundled artwork-based 2.5D avatars"
     )]
     pub cartoon_art: bool,
     #[arg(

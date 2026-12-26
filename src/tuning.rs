@@ -10,13 +10,28 @@ use std::{
     path::{Path, PathBuf},
 };
 fn path() -> Result<PathBuf, String> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+    select_path(
+        std::env::var_os("SLOFOX_TUNING_DIR"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+fn select_path(
+    tuning_dir: Option<std::ffi::OsString>,
+    config_dir: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<PathBuf, String> {
+    if let Some(dir) = tuning_dir.filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(dir).join("tuning.json"));
+    }
+    let base = config_dir
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .or_else(|| home.map(|h| PathBuf::from(h).join(".config")))
         .ok_or("No local configuration directory")?;
     Ok(base.join("slofox").join("tuning.json"))
 }
+
 fn profile(o: &Options, auto_camera: bool, overlay: bool) -> Value {
     json!({"version":1,"browser_gain":o.browser_gain,"microphone_gain":o.microphone_gain,"threshold":o.threshold,"browser_delay_ms":o.browser_delay_ms,"microphone_delay_ms":o.microphone_delay_ms,"fps":o.fps,"mouth_mode":if o.mouth_mode==MouthMode::Formants{"formants"}else{"volume"},"browser_formant_scale":o.browser_formant_scale,"microphone_formant_scale":o.microphone_formant_scale,"audio_diagnostics":o.audio_diagnostics,"auto_camera":auto_camera,"portrait_preview":o.portrait_preview,"clean":!overlay})
 }
@@ -170,6 +185,26 @@ mod tests {
         p["fps"] = json!(999);
         assert!(apply(&args, &mut o, &p).is_err());
         assert_eq!(o.browser_gain, 8.0);
+    }
+    #[test]
+    fn prototype_tuning_save_leaves_stable_profile_unchanged() {
+        let root =
+            std::env::temp_dir().join(format!("slofox-isolated-tuning-{}", std::process::id()));
+        let stable = select_path(None, Some(root.join("stable").into_os_string()), None).unwrap();
+        let proto = select_path(
+            Some(root.join("prototype").into_os_string()),
+            Some(root.join("stable").into_os_string()),
+            None,
+        )
+        .unwrap();
+        assert_ne!(stable, proto);
+        let options = Options::parse_from(["slofox"]);
+        write_profile(&stable, &profile(&options, false, true)).unwrap();
+        let original = fs::read(&stable).unwrap();
+        write_profile(&proto, &profile(&options, true, false)).unwrap();
+        assert_eq!(fs::read(&stable).unwrap(), original);
+        assert_ne!(fs::read(&proto).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn save_roundtrip_updates_only_explicit_local_profile() {

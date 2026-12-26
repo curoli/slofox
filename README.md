@@ -6,7 +6,7 @@ OBS records the app window and the two audio channels.
 
 ![Studio with the framed Slofox logo](docs/studio-preview-2026-12-26-cartoon-classic.png)
 
-## Cartoon avatars (experimental, optional local models)
+## Cartoon avatars (experimental, bundled artwork and optional local 3D models)
 
 Slofox can load an explicitly chosen pair of local GLB head models, use the
 existing audio-driven host/head/arm animation, and switch to red and champagne
@@ -27,13 +27,17 @@ slofox --demo --clean --cartoon-avatars --portrait-preview --camera-angle left
 
 This prototype uses the existing procedural upper-body rig; head assets are
 separate. It does not change the audio routing, OBS setup or recorded audio.
-The personal model files and reference portraits are deliberately not committed.
+The experimental GLB files and original reference photographs are not included.
 
 ### Artwork-based 2.5D alternative
 
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-cartoon-art.png)
+
+![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-cartoon-art.png)
+
 The optional artwork mode retains the 3D studio and audio pipeline, but uses
-local illustrated characters instead of the procedural bodies. It expects
-an `art.json` manifest (version 1) describing the normalized subject, face,
+bundled illustrated characters instead of the procedural bodies. For optional
+custom artwork, the local directory expects an `art.json` manifest (version 1) describing the normalized subject, face,
 idle mouth patch and speaking mouth patch for left/front/right views of each
 host, plus twelve self-contained PNGs named `jati-art-{left,front,right}-{idle,speech}.png`
 and the equivalent `oli` files. Each view is a textured, world-space image mesh;
@@ -48,10 +52,14 @@ exclusive with the GLB model mode. Activate it with **F2 → Cartoon artwork
 (2.5D prototype)** or:
 
 ```sh
-slofox --demo --clean --cartoon-art --cartoon-model-dir /path/to/private/models
+slofox --demo --clean --cartoon-art
 ````
 
-Artwork/model files remain local; no portrait files ship with Slofox.
+The generated Jati and Oli illustrations are embedded in the binary and
+licensed under MIT OR Apache-2.0, like Slofox. Original reference photographs
+and the experimental personal GLB models are not distributed.
+For a side-by-side installation, set `SLOFOX_TUNING_DIR` to a separate local
+directory to load and save its `tuning.json` independently of the stable app.
 
 ## Christmas studio (optional)
 
