@@ -145,6 +145,32 @@ const BUNDLED_MASKS: [(&str, &[u8]); 10] = [
         include_bytes!("../../assets/avatars/cartoon/oli-art-right-layers.png"),
     ),
 ];
+const BUNDLED_LAYER_MOUTHS: [(&str, &[u8]); 6] = [
+    (
+        "jati-art-left-layer-mouth.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-left-layer-mouth.png"),
+    ),
+    (
+        "jati-art-front-layer-mouth.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-front-layer-mouth.png"),
+    ),
+    (
+        "jati-art-right-layer-mouth.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-right-layer-mouth.png"),
+    ),
+    (
+        "oli-art-left-layer-mouth.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-left-layer-mouth.png"),
+    ),
+    (
+        "oli-art-front-layer-mouth.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-front-layer-mouth.png"),
+    ),
+    (
+        "oli-art-right-layer-mouth.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-right-layer-mouth.png"),
+    ),
+];
 const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
 const BLEND_SHADER: &str = "embedded://slofox/cartoon/art_blend.wgsl";
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -187,7 +213,11 @@ pub(crate) fn register_bundled_art(app: &mut App) {
         shader_path,
         include_bytes!("art_blend.wgsl"),
     );
-    for (name, bytes) in BUNDLED_PNGS.into_iter().chain(BUNDLED_MASKS) {
+    for (name, bytes) in BUNDLED_PNGS
+        .into_iter()
+        .chain(BUNDLED_MASKS)
+        .chain(BUNDLED_LAYER_MOUTHS)
+    {
         let asset_path = Path::new("slofox/cartoon").join(name);
         registry.insert_asset(
             PathBuf::from("assets/avatars/cartoon").join(name),
@@ -490,10 +520,7 @@ pub(crate) struct ArtLayer;
 #[derive(Component)]
 pub(crate) struct ArtRig {
     index: usize,
-    look: f32,
-    look_target: f32,
-    look_start: f32,
-    look_elapsed: f32,
+    gaze: GazeMotion,
     views: Vec<ArtView>,
     body_mesh: Handle<Mesh>,
     mouth_mesh: Handle<Mesh>,
@@ -506,6 +533,7 @@ struct LayeredRig {
     materials: [Handle<ArtMaterial>; 5],
     arm_mesh: Handle<Mesh>,
     gesture: super::gestures::GestureState,
+    mouth: MouthVisibility,
 }
 struct ArtView {
     spec: ViewSpec,
@@ -513,6 +541,8 @@ struct ArtView {
     mouth_image: Handle<Image>,
     mask: Option<Handle<Image>>,
     mouth_rest: Transform,
+    source_corners: Option<[Vec2; 2]>,
+    target_corners: Option<[Vec2; 2]>,
     landmarks: [Vec2; LANDMARKS],
     vertices: Vec<DeformVertex>,
 }
@@ -726,7 +756,8 @@ pub(super) fn spawn_host(
         .id();
     let views: Vec<_> = config.hosts[index]
         .iter()
-        .map(|spec| {
+        .enumerate()
+        .map(|(key, spec)| {
             let (_, vertices) = mesh_grid(
                 spec.bounds,
                 spec.bounds,
@@ -740,10 +771,27 @@ pub(super) fn spawn_host(
             ArtView {
                 spec: spec.clone(),
                 idle_image: server.load(spec.idle.clone()),
-                mouth_image: server.load(spec.speech.clone()),
+                mouth_image: if use_layers {
+                    let source = if key == 0 {
+                        "left"
+                    } else if key == 4 {
+                        "right"
+                    } else {
+                        "front"
+                    };
+                    server.load(format!(
+                        "{BUNDLED_PREFIX}{}-art-{source}-layer-mouth.png",
+                        NAMES[index]
+                    ))
+                } else {
+                    server.load(spec.speech.clone())
+                },
                 mask: use_layers
                     .then(|| server.load(spec.idle.replace("-idle.png", "-layers.png"))),
                 mouth_rest: Transform::from_xyz(center.x, center.y, 0.002),
+                source_corners: use_layers.then(|| speech_corners(index, key)),
+                target_corners: use_layers
+                    .then(|| idle_speech_corners(index, key).map(|p| fitted(spec, p))),
                 landmarks: spec.landmarks.map(|p| fitted(spec, p)),
                 vertices,
             }
@@ -767,7 +815,7 @@ pub(super) fn spawn_host(
         |uv| fitted(spec, uv) - center,
         None,
         12,
-        true,
+        !use_layers,
         None,
     );
     let arm_mesh = use_layers.then(|| meshes.add(body.clone()));
@@ -837,6 +885,7 @@ pub(super) fn spawn_host(
             materials: layer_materials,
             arm_mesh,
             gesture: Default::default(),
+            mouth: Default::default(),
         })
     } else {
         None
@@ -854,10 +903,7 @@ pub(super) fn spawn_host(
         .id();
     commands.entity(root).insert(ArtRig {
         index,
-        look: 1.0,
-        look_target: 1.0,
-        look_start: 1.0,
-        look_elapsed: 0.0,
+        gaze: Default::default(),
         views,
         body_mesh,
         mouth_mesh,
@@ -974,7 +1020,7 @@ fn forearm_point(point: Vec2, elbow: Vec2, side: usize, drive: f32) -> Vec3 {
     // Keep the entire hand in one small translational gesture instead of
     // twisting individual fingers with a varying per-vertex rotation.
     let moved =
-        point + shift + Vec2::new(-direction * 0.012 * drive, 0.038 + 0.085 * drive) * weight;
+        point + shift + Vec2::new(-direction * 0.012 * drive, 0.038 + 0.045 * drive) * weight;
     // Forward at the wrist, anchored at the elbow behind the desk.
     moved.extend(0.14 * weight)
 }
@@ -1042,30 +1088,38 @@ struct TableSupport {
     world: Affine3A,
     inverse: Affine3A,
     wrists: [Vec2; 2],
-    offsets: [Vec2; 2],
+    elbows: [Vec2; 2],
+    drives: [f32; 2],
+    offsets: [Vec3; 2],
 }
 impl TableSupport {
     fn new(world: Affine3A, elbows: [Vec2; 2], wrists: [Vec2; 2], drives: [f32; 2]) -> Self {
         let offsets = std::array::from_fn(|side| {
+            let wrist = wrists[side];
+            let local_shift = layered_point(wrist, elbows, wrists, drives) - wrist.extend(0.0);
             let mut min_y = f32::INFINITY;
             let mut min_z = f32::INFINITY;
-            // The original drawing ends at local y=.02. Sample the full
-            // width of the distal hand at that edge to determine its lift.
-            for dx in [-0.065, 0.0, 0.065] {
-                let p = Vec2::new(wrists[side].x + dx, 0.020);
-                let p = world.transform_point3(layered_point(p, elbows, wrists, drives));
+            // Keep the entire distal hand rigid, including fingertip
+            // vertices past the wrist, rather than compressing each one.
+            for dx in [-0.100, 0.0, 0.100] {
+                let p = Vec2::new(wrist.x + dx, 0.020).extend(0.0) + local_shift;
+                let p = world.transform_point3(p);
                 min_y = min_y.min(p.y);
                 min_z = min_z.min(p.z);
             }
-            Vec2::new(
-                (super::DESK_SURFACE_Y + 0.013 - min_y).max(0.0),
-                (super::desk::BACK_EDGE_Z + 0.065 - min_z).max(0.0),
-            )
+            world.transform_vector3(local_shift)
+                + Vec3::new(
+                    0.0,
+                    (super::DESK_SURFACE_Y + 0.025 - min_y).max(0.0),
+                    (super::desk::BACK_EDGE_Z + 0.035 - min_z).max(0.0),
+                )
         });
         Self {
             world,
             inverse: world.inverse(),
             wrists,
+            elbows,
+            drives,
             offsets,
         }
     }
@@ -1082,18 +1136,30 @@ impl TableSupport {
         self.inverse.transform_point3(p)
     }
 
-    fn point(&self, rest: Vec2, moved: Vec3) -> Vec3 {
-        let mut p = self.world.transform_point3(moved);
-        let mut offset = Vec2::ZERO;
+    fn point(&self, rest: Vec2) -> Vec3 {
+        let base = self.world.transform_point3(rest.extend(0.0));
+        let attached = rest
+            + elbow_shift(rest, self.elbows[0], 1.0, self.drives[0])
+            + elbow_shift(rest, self.elbows[1], -1.0, self.drives[1]);
+        let proximal = self.world.transform_point3(attached.extend(0.0));
+        // Progress continuously along the forearm bone, not in a small
+        // radial patch centered on the wrist. The latter can fold or clip
+        // triangles at the abrupt change of depth/height. Beyond the wrist
+        // the whole visible hand receives one rigid translation.
+        let mut best = (0.0_f32, 0_usize);
         for side in 0..2 {
-            let delta = rest - self.wrists[side];
-            let radius = Vec2::new(delta.x / 0.127, delta.y / 0.115).length();
-            let weight = 1.0 - smoothstep((radius - 1.0) / 0.45);
-            offset = offset.max(self.offsets[side] * weight);
+            let elbow = self.elbows[side];
+            let segment = self.wrists[side] - elbow;
+            let t = (rest - elbow).dot(segment) / segment.length_squared().max(1e-6);
+            let d = rest.distance(elbow + segment * t.clamp(0.0, 1.0));
+            let width = 1.0 - smoothstep((d - 0.15) / 0.12);
+            let weight = smoothstep(t / 0.82) * width;
+            if weight > best.0 {
+                best = (weight, side);
+            }
         }
-        p.y += offset.x;
-        p.z += offset.y;
-        self.inverse.transform_point3(p)
+        self.inverse
+            .transform_point3(proximal.lerp(base + self.offsets[best.1], best.0))
     }
 }
 
@@ -1153,14 +1219,152 @@ fn gaze_target(relative: f32, previous: f32) -> f32 {
     }
 }
 
+struct GazeMotion {
+    current: f32,
+    start: f32,
+    target: f32,
+    elapsed: f32,
+    hold: f32,
+}
+impl Default for GazeMotion {
+    fn default() -> Self {
+        Self {
+            current: 1.0,
+            start: 1.0,
+            target: 1.0,
+            elapsed: 0.0,
+            hold: 0.12,
+        }
+    }
+}
+impl GazeMotion {
+    fn update(&mut self, desired: f32, dt: f32, bounded: bool) -> f32 {
+        if self.current == self.target {
+            self.hold = (self.hold + dt).min(1.0);
+        }
+        // A committed turn always arrives at an authored endpoint. Do not
+        // perpetually restart an interpolated view during speaker changes.
+        if desired != self.target
+            && (!bounded || (self.current == self.target && self.hold >= 0.12))
+        {
+            self.start = self.current;
+            self.target = desired;
+            self.elapsed = 0.0;
+            self.hold = 0.0;
+        }
+        self.elapsed = (self.elapsed + dt).min(2.0);
+        // Shorter transitions in the experiment; full left-to-right takes
+        // less than a second, even if the requested direction jitters.
+        let elapsed = if bounded {
+            self.elapsed * 1.6
+        } else {
+            self.elapsed
+        };
+        self.current = advance_look(self.start, self.target, elapsed);
+        self.current
+    }
+}
+
 fn advance_look(start: f32, target: f32, elapsed: f32) -> f32 {
     // About 0.68 seconds per quarter turn: ample visible frames even at
     // 30 fps. Ease continuously through the authored midpoint.
     let distance = (target - start).abs();
     let duration = (distance * 0.68).max(0.20);
     let t = (elapsed.max(0.0) / duration).clamp(0.0, 1.0);
+    if t >= 1.0 {
+        return target;
+    }
     let ease = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     start + (target - start) * ease
+}
+
+// Coordinates in the six original losslessly cropped speaking textures.
+fn speech_corners(host: usize, key: usize) -> [Vec2; 2] {
+    let (a, b, w, h) = match (host, key) {
+        (0, 0) => ((25., 33.), (133., 20.), 154., 97.),
+        (0, 4) => ((30., 47.), (125., 26.), 148., 103.),
+        (0, _) => ((25., 47.), (142., 25.), 168., 104.),
+        (1, 0) => ((15., 34.), (127., 21.), 157., 96.),
+        (1, 4) => ((24., 39.), (127., 24.), 155., 100.),
+        _ => ((30., 53.), (176., 35.), 212., 124.),
+    };
+    [Vec2::new(a.0 / w, a.1 / h), Vec2::new(b.0 / w, b.1 / h)]
+}
+
+// Traced from the closed-mouth source paintings. These points are the
+// actual commissures, not the broad morph guides previously used as lips.
+fn idle_speech_corners(host: usize, key: usize) -> [Vec2; 2] {
+    match (host, key) {
+        (0, 0) => [Vec2::new(0.408299, 0.327718), Vec2::new(0.498755, 0.321593)],
+        (0, 1) => [Vec2::new(0.434855, 0.332312), Vec2::new(0.530290, 0.319296)],
+        (0, 2) => [Vec2::new(0.458091, 0.332312), Vec2::new(0.555187, 0.316998)],
+        (0, 3) => [Vec2::new(0.500415, 0.331547), Vec2::new(0.595851, 0.319296)],
+        (0, _) => [Vec2::new(0.555187, 0.330015), Vec2::new(0.638174, 0.315467)],
+        (1, 0) => [Vec2::new(0.387446, 0.325499), Vec2::new(0.497835, 0.310223)],
+        (1, 1) => [Vec2::new(0.417957, 0.318555), Vec2::new(0.528638, 0.307882)],
+        (1, 2) => [Vec2::new(0.450039, 0.321018), Vec2::new(0.557707, 0.305419)],
+        (1, 3) => [Vec2::new(0.469814, 0.318555), Vec2::new(0.585139, 0.304598)],
+        _ => [Vec2::new(0.506494, 0.323149), Vec2::new(0.617965, 0.310223)],
+    }
+}
+
+fn registered_mouth_point(
+    view: &ArtView,
+    tx: f32,
+    ty: f32,
+    jaw: f32,
+    width: f32,
+    height: f32,
+    host: usize,
+) -> Vec2 {
+    let spec = &view.spec;
+    let [a, b] = view.source_corners.expect("bundled mouth corners");
+    let to_idle = |uv: Vec2| {
+        let local = (uv - Vec2::new(spec.speech_patch.left, spec.speech_patch.top))
+            / Vec2::new(spec.speech_patch.width(), spec.speech_patch.height());
+        fitted(spec, spec.idle_patch.sample(local.x, local.y))
+    };
+    let a = to_idle(a);
+    let b = to_idle(b);
+    let center = (a + b) * 0.5;
+    let basis = (b - a).normalize();
+    let normal = Vec2::new(-basis.y, basis.x);
+    let source = fitted(spec, spec.idle_patch.sample(tx, ty)) - center;
+    let [target_a, target_b] = view.target_corners.expect("bundled idle lip corners");
+    let target_basis = (target_b - target_a).normalize();
+    let target_normal = Vec2::new(-target_basis.y, target_basis.x);
+    let ratio = (target_b - target_a).length() / (b - a).length().max(1e-6);
+    let target_center =
+        (target_a + target_b) * 0.5 - Vec2::Y * jaw * if host == 0 { 0.009 } else { 0.017 };
+    // Keep the feathered outer lip coverage registered to the original
+    // corners; jaw/formants change shape without dragging a square of skin.
+    target_center
+        + target_basis * source.dot(basis) * ratio * width.clamp(0.98, 1.12)
+        + target_normal * source.dot(normal) * ratio * height.clamp(0.58, 1.45)
+}
+
+#[derive(Default)]
+struct MouthVisibility {
+    requested: bool,
+    target: bool,
+    opacity: f32,
+}
+impl MouthVisibility {
+    fn update(&mut self, jaw: f32, dt: f32) -> f32 {
+        if jaw >= 0.035 {
+            self.requested = true;
+        } else if jaw <= 0.015 {
+            self.requested = false;
+        }
+        // Like gaze, complete a started crossfade before reversing it.
+        // Continuous quiet speech changes the mouth geometry, not opacity.
+        if self.opacity == if self.target { 1.0 } else { 0.0 } {
+            self.target = self.requested;
+        }
+        let step = (dt / 0.075).clamp(0.0, 1.0);
+        self.opacity = (self.opacity + if self.target { step } else { -step }).clamp(0.0, 1.0);
+        self.opacity
+    }
 }
 
 fn mouth_shape(pose: slofox::audio::SpeechPose, index: usize) -> (f32, f32, f32) {
@@ -1285,6 +1489,11 @@ pub(crate) fn update(
             pose.jaw_open = jaw;
         }
         let (jaw, width, height) = mouth_shape(pose, index);
+        let mouth_opacity = if let Some(layered) = &mut rig.layered {
+            layered.mouth.update(jaw, time.delta_secs())
+        } else {
+            smoothstep(jaw / if index == 0 { 0.26 } else { 0.19 })
+        };
         let Ok((_, host, _)) = q.hosts.get(parent.parent()) else {
             continue;
         };
@@ -1295,23 +1504,17 @@ pub(crate) fn update(
         let local_camera_yaw = camera_yaw - host.rotation.to_euler(EulerRot::XYZ).1;
         root.rotation = Quat::from_rotation_y(local_camera_yaw);
         let relative = yaw[index] - if session.camera == 0 { 0.0 } else { camera_yaw };
-        let desired = gaze_target(relative, rig.look_target);
-        if desired != rig.look_target {
-            rig.look_start = rig.look;
-            rig.look_target = desired;
-            rig.look_elapsed = 0.0;
-        }
-        rig.look_elapsed = (rig.look_elapsed + time.delta_secs()).min(2.0);
-        rig.look = advance_look(rig.look_start, rig.look_target, rig.look_elapsed);
-        // Deterministic inspection of the same production morph, without
-        // routing audio or racing the synthetic conversation's turn timing.
-        if session.options.demo
-            && let Some(gaze) = session.options.demo_gaze
-        {
-            rig.look = gaze;
-        }
+        let desired = gaze_target(relative, rig.gaze.target);
+        let layered_mode = rig.layered.is_some();
+        let live_look = rig.gaze.update(desired, time.delta_secs(), layered_mode);
+        // Fixed inspection poses never modify the live transition state.
+        let look = if session.options.demo {
+            session.options.demo_gaze.unwrap_or(live_look)
+        } else {
+            live_look
+        };
         let last = rig.views.len() - 1;
-        let key = (rig.look * last as f32 * 0.5).clamp(0.0, last as f32);
+        let key = (look * last as f32 * 0.5).clamp(0.0, last as f32);
         let lower = key.floor() as usize;
         let upper = (lower + 1).min(last);
         // The global gaze already eases at each end. Do not pause at the
@@ -1406,15 +1609,24 @@ pub(crate) fn update(
                 let mut arms = Vec::with_capacity(positions.len());
                 for p in &mut positions {
                     let rest = Vec2::new(p[0], p[1]);
-                    let moved = layered_point(rest, elbows, wrists, drives);
-                    arms.push(support.point(rest, moved).to_array());
+                    let arm_point = support.point(rest);
+                    arms.push(arm_point.to_array());
                     // The torso is not part of the distal gesture. Keep
                     // the original garment behind the table, sharing only
                     // the little elbow translation at the attachment.
                     let attached = rest
                         + elbow_shift(rest, elbows[0], 1.0, drives[0])
                         + elbow_shift(rest, elbows[1], -1.0, drives[1]);
-                    *p = support.torso_point(attached).to_array();
+                    // Every upper/forearm cut is above this wrist
+                    // transition. Use identical vertices across the entire
+                    // elbow interface, not just a circular neighborhood.
+                    // Only below the wrist level do the hand and concealed
+                    // garment use separate positions.
+                    let join = smoothstep((rest.y - 0.105) / 0.055);
+                    *p = support
+                        .torso_point(attached)
+                        .lerp(arm_point, join)
+                        .to_array();
                 }
                 arm_update = Some((
                     layered.arm_mesh.clone(),
@@ -1483,11 +1695,18 @@ pub(crate) fn update(
                 for x in 0..=12 {
                     let tx = x as f32 / 12.0;
                     let ty = y as f32 / 12.0;
-                    let pa = fitted(&a.spec, a.spec.idle_patch.sample(tx, ty))
-                        - a.mouth_rest.translation.truncate();
-                    let pb = fitted(&b.spec, b.spec.idle_patch.sample(tx, ty))
-                        - b.mouth_rest.translation.truncate();
-                    let p = pa.lerp(pb, blend);
+                    let p = if rig.layered.is_some() {
+                        registered_mouth_point(a, tx, ty, jaw, width, height, index).lerp(
+                            registered_mouth_point(b, tx, ty, jaw, width, height, index),
+                            blend,
+                        ) - mouth_anchor
+                    } else {
+                        let pa = fitted(&a.spec, a.spec.idle_patch.sample(tx, ty))
+                            - a.mouth_rest.translation.truncate();
+                        let pb = fitted(&b.spec, b.spec.idle_patch.sample(tx, ty))
+                            - b.mouth_rest.translation.truncate();
+                        pa.lerp(pb, blend)
+                    };
                     positions.push([p.x, p.y, 0.0]);
                     uvs_a.push(a.spec.speech_patch.sample(tx, ty).to_array());
                     uvs_b.push(b.spec.speech_patch.sample(tx, ty).to_array());
@@ -1500,11 +1719,23 @@ pub(crate) fn update(
         if let Ok((mut t, mut vis)) = q.layers.get_mut(rig.mouth_entity) {
             *t = Transform::from_xyz(
                 mouth_anchor.x,
-                mouth_anchor.y - jaw * if index == 0 { 0.012 } else { 0.024 },
+                if rig.layered.is_some() {
+                    mouth_anchor.y
+                } else {
+                    mouth_anchor.y - jaw * if index == 0 { 0.012 } else { 0.024 }
+                },
                 if rig.layered.is_some() { 0.005 } else { 0.002 },
             )
-            .with_scale(Vec3::new(width, height, 1.0));
-            *vis = if jaw > 0.015 {
+            .with_scale(if rig.layered.is_some() {
+                Vec3::ONE
+            } else {
+                Vec3::new(width, height, 1.0)
+            });
+            *vis = if if rig.layered.is_some() {
+                mouth_opacity > 0.0
+            } else {
+                jaw > 0.015
+            } {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
@@ -1516,7 +1747,7 @@ pub(crate) fn update(
             &a.mouth_image,
             &b.mouth_image,
             blend,
-            smoothstep(jaw / if index == 0 { 0.26 } else { 0.19 }),
+            mouth_opacity,
             None,
         );
     }
@@ -1586,14 +1817,13 @@ mod tests {
                         for dx in [-0.035, 0.0, 0.035] {
                             let uv = Vec2::new(wrist_uv(index, side, 2).x + dx, view.bounds.bottom);
                             let point = fitted(view, uv);
-                            let moved = layered_point(point, elbows, wrists, drives);
-                            let p = world.transform_point3(support.point(point, moved));
+                            let p = world.transform_point3(support.point(point));
                             assert!(
                                 p.y >= super::super::DESK_SURFACE_Y + 0.007,
                                 "host {index}, yaw {yaw}, hand {side}: {p:?}"
                             );
                             assert!(
-                                p.z >= super::super::desk::BACK_EDGE_Z + 0.05,
+                                p.z >= super::super::desk::BACK_EDGE_Z + 0.034,
                                 "host {index}, yaw {yaw}, hand {side}: {p:?}"
                             );
                         }
@@ -1605,8 +1835,115 @@ mod tests {
                         assert!(torso.z < super::super::desk::BACK_EDGE_Z - 0.014);
                     }
                     let face = Vec3::new(0.0, 1.0, 0.0);
-                    assert!((support.point(face.truncate(), face) - face).length() < 1e-5);
+                    assert!((support.point(face.truncate()) - face).length() < 1e-5);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn layered_gaze_reaches_an_endpoint_even_when_requests_alternate() {
+        let mut gaze = GazeMotion::default();
+        let mut since_endpoint = 0;
+        let mut reached = 0;
+        for frame in 0..240 {
+            let desired = if frame % 2 == 0 { 0.0 } else { 2.0 };
+            let look = gaze.update(desired, 1.0 / 60.0, true);
+            if look == gaze.target {
+                reached += 1;
+                since_endpoint = 0;
+            } else {
+                since_endpoint += 1;
+            }
+            // Even a full left-to-right transition cannot exceed 0.85 s.
+            assert!(since_endpoint <= 52);
+        }
+        assert!(reached > 15);
+        for _ in 0..120 {
+            gaze.update(1.0, 1.0 / 60.0, true);
+        }
+        assert_eq!(gaze.current, 1.0);
+    }
+
+    #[test]
+    fn mouth_overlay_is_not_a_persistent_crossfade_at_low_jaw() {
+        let mut mouth = MouthVisibility::default();
+        for _ in 0..8 {
+            mouth.update(0.09, 1.0 / 60.0);
+        }
+        assert_eq!(mouth.opacity, 1.0);
+        for _ in 0..120 {
+            mouth.update(0.09, 1.0 / 60.0);
+        }
+        assert_eq!(mouth.opacity, 1.0);
+        for _ in 0..8 {
+            mouth.update(0.0, 1.0 / 60.0);
+        }
+        assert_eq!(mouth.opacity, 0.0);
+        assert!(
+            BUNDLED_LAYER_MOUTHS
+                .iter()
+                .all(|(_, b)| png_header_dimensions(b).is_some())
+        );
+    }
+
+    #[test]
+    fn mouth_fade_finishes_even_when_speech_threshold_jitters() {
+        let mut mouth = MouthVisibility::default();
+        let mut non_endpoint = 0;
+        for frame in 0..120 {
+            let jaw = if frame % 2 == 0 { 0.09 } else { 0.0 };
+            let opacity = mouth.update(jaw, 1.0 / 60.0);
+            if opacity == 0.0 || opacity == 1.0 {
+                non_endpoint = 0;
+            } else {
+                non_endpoint += 1;
+            }
+            assert!(non_endpoint <= 5);
+        }
+    }
+
+    #[test]
+    fn layered_mouth_registration_matches_the_traced_lip_corners() {
+        let art = ArtConfig::bundled().unwrap();
+        for (host, views) in art.hosts.iter().enumerate() {
+            for (key, spec) in views.iter().enumerate() {
+                let targets = idle_speech_corners(host, key).map(|p| fitted(spec, p));
+                let source = speech_corners(host, key);
+                let view = ArtView {
+                    spec: spec.clone(),
+                    idle_image: Handle::default(),
+                    mouth_image: Handle::default(),
+                    mask: None,
+                    mouth_rest: Transform::default(),
+                    source_corners: Some(source),
+                    target_corners: Some(targets),
+                    landmarks: spec.landmarks.map(|p| fitted(spec, p)),
+                    vertices: Vec::new(),
+                };
+                for i in 0..2 {
+                    let tx = (source[i].x - spec.speech_patch.left) / spec.speech_patch.width();
+                    let ty = (source[i].y - spec.speech_patch.top) / spec.speech_patch.height();
+                    let p = registered_mouth_point(&view, tx, ty, 0.0, 1.0, 1.0, host);
+                    assert!(p.distance(targets[i]) < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn distal_hand_region_preserves_vertex_distances() {
+        let world = Affine3A::IDENTITY;
+        let elbows = [Vec2::new(-0.3, 0.25), Vec2::new(0.3, 0.25)];
+        let wrists = [Vec2::new(-0.15, 0.08), Vec2::new(0.15, 0.08)];
+        for drives in [[0., 0.], [1., 0.], [0., 1.]] {
+            let support = TableSupport::new(world, elbows, wrists, drives);
+            for w in wrists {
+                let a = w + Vec2::new(-0.04, -0.025);
+                let b = w + Vec2::new(0.04, -0.025);
+                let a1 = support.point(a);
+                let b1 = support.point(b);
+                assert!((a1.distance(b1) - a.distance(b)).abs() < 1e-5);
             }
         }
     }

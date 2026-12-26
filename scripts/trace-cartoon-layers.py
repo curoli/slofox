@@ -114,6 +114,20 @@ def mask(who, view, spec):
                 continue
             label = mask_pixels[x,y]
             skin = r > 90 and r > g + 22 and g > b + 8
+            # The frontal body is held stationary during gaze changes.
+            # At the actual elbow crease, classify the full exposed arm,
+            # including the inner skin next to the shirt. Otherwise a
+            # narrow green (torso) strip remains on the moving forearm.
+            if view == "front" and vy > .79 and skin_outline[x,y]:
+                if who == "jati":
+                    mask_pixels[x,y] = COLORS[4 if vx < .536 else 5]
+                    continue
+                # Oli's beige shirt is close to skin in color. Only
+                # expand the inner edge of the right elbow in its exposed
+                # silhouette; the original left trace is already complete.
+                if vy < .87 and vx > .70:
+                    mask_pixels[x,y] = COLORS[5]
+                    continue
             if vy > (.86 if who == "jati" else .90) and skin_outline[x,y]:
                 # All fingertip pixels, including the fine edge, follow
                 # their own hand instead of being stranded in the clothing.
