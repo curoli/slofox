@@ -68,6 +68,8 @@ pub struct Options {
     pub layered_avatars: bool,
     #[arg(long, requires_all = ["demo", "layered_avatars"], value_parser = demo_gaze, help = "Freeze experimental gesture intensity (0=rest, 1=left arm, 2=right arm)")]
     pub demo_gesture: Option<f32>,
+    #[arg(long, requires_all = ["demo", "layered_avatars"], value_parser = demo_jaw, help = "Freeze both experimental mouths for visual QA (0=closed, 1=open)")]
+    pub demo_jaw: Option<f32>,
     #[arg(
         long,
         value_name = "DIRECTORY",
@@ -190,6 +192,15 @@ fn demo_gaze(value: &str) -> Result<f32, String> {
     }
 }
 
+fn demo_jaw(value: &str) -> Result<f32, String> {
+    let number: f32 = value.parse().map_err(|_| "expected a number")?;
+    if number.is_finite() && (0.0..=1.0).contains(&number) {
+        Ok(number)
+    } else {
+        Err("expected a jaw opening between 0 and 1".into())
+    }
+}
+
 fn positive_float(value: &str) -> Result<f32, String> {
     let number: f32 = value.parse().map_err(|_| "expected a number")?;
     if number.is_finite() && number > 0.0 {
@@ -234,6 +245,22 @@ mod tests {
         }
         assert!(Options::try_parse_from(["slofox", "--demo-gaze", "0.5"]).is_err());
     }
+    #[test]
+    fn fixed_jaw_requires_layered_demo_and_valid_range() {
+        for value in ["0", "0.85", "1"] {
+            let args = ["slofox", "--demo", "--layered-avatars", "--demo-jaw", value];
+            assert!(Options::try_parse_from(args).is_ok());
+        }
+        for args in [
+            vec!["slofox", "--layered-avatars", "--demo-jaw", "1"],
+            vec!["slofox", "--demo", "--demo-jaw", "1"],
+            vec!["slofox", "--demo", "--layered-avatars", "--demo-jaw", "1.1"],
+            vec!["slofox", "--demo", "--layered-avatars", "--demo-jaw", "NaN"],
+        ] {
+            assert!(Options::try_parse_from(args).is_err());
+        }
+    }
+
     #[test]
     fn layer_experiment_is_opt_in_and_demo_pose_is_guarded() {
         assert!(!Options::parse_from(["slofox"]).layered_avatars);

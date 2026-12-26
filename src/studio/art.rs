@@ -4,6 +4,7 @@ use crate::Session;
 use bevy::{
     asset::{LoadState, RenderAssetUsages},
     ecs::system::SystemParam,
+    math::Affine3A,
     mesh::{Indices, PrimitiveTopology},
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
@@ -503,6 +504,7 @@ pub(crate) struct ArtRig {
 }
 struct LayeredRig {
     materials: [Handle<ArtMaterial>; 5],
+    arm_mesh: Handle<Mesh>,
     gesture: super::gestures::GestureState,
 }
 struct ArtView {
@@ -768,10 +770,17 @@ pub(super) fn spawn_host(
         true,
         None,
     );
+    let arm_mesh = use_layers.then(|| meshes.add(body.clone()));
     let body_mesh = meshes.add(body);
     let mouth_mesh = meshes.add(mouth);
     let body_material = art_material(materials, views[center_view].idle_image.clone());
     let mouth_material = art_material(materials, views[center_view].mouth_image.clone());
+    if use_layers {
+        // Transparent objects are sorted by their mesh centers (including
+        // the raised forearms). A small geometric offset alone cannot ensure
+        // the mouth is drawn after all five layers at every camera angle.
+        materials.get_mut(&mouth_material).unwrap().base.depth_bias = 0.75;
+    }
     commands.spawn((
         ArtLayer,
         Mesh3d(body_mesh.clone()),
@@ -796,12 +805,12 @@ pub(super) fn spawn_host(
             m.extension.front_mask = mask.clone();
             material
         });
+        let arm_mesh = arm_mesh.expect("layered artwork has a forearm mesh");
         // Rear hair / ears, torso and upper arms, front hair / face, left and right forearm.
         for (i, material) in layer_materials.iter().enumerate() {
-            // The label partition is mutually exclusive. Keep cut edges on
-            // the same surface, including at a side camera. The arm surface
-            // itself gains depth toward the hand; the original single image
-            // is hidden, not drawn as a second copy behind these layers.
+            // Keep the original continuous surface at the elbow joins.
+            // Only the two forearm labels use the additionally supported
+            // hand mesh: clothing must not be dragged onto the tabletop.
             commands.spawn((
                 ArtLayer,
                 Name::new(
@@ -813,7 +822,11 @@ pub(super) fn spawn_host(
                         "Image-right forearm",
                     ][i],
                 ),
-                Mesh3d(body_mesh.clone()),
+                Mesh3d(if i >= 3 {
+                    arm_mesh.clone()
+                } else {
+                    body_mesh.clone()
+                }),
                 MeshMaterial3d(material.clone()),
                 Transform::default(),
                 Visibility::Inherited,
@@ -822,6 +835,7 @@ pub(super) fn spawn_host(
         }
         Some(LayeredRig {
             materials: layer_materials,
+            arm_mesh,
             gesture: Default::default(),
         })
     } else {
@@ -1020,6 +1034,69 @@ fn layered_point(point: Vec2, elbows: [Vec2; 2], wrists: [Vec2; 2], drives: [f32
     result
 }
 
+// Keep each hand's distal region over the table by translating it as a
+// whole, not flattening individual fingers onto the tabletop. Use world
+// coordinates to keep the sampled fingertips in front of the rear edge
+// even at side cameras. Feather each hand's correction near the cut seams.
+struct TableSupport {
+    world: Affine3A,
+    inverse: Affine3A,
+    wrists: [Vec2; 2],
+    offsets: [Vec2; 2],
+}
+impl TableSupport {
+    fn new(world: Affine3A, elbows: [Vec2; 2], wrists: [Vec2; 2], drives: [f32; 2]) -> Self {
+        let offsets = std::array::from_fn(|side| {
+            let mut min_y = f32::INFINITY;
+            let mut min_z = f32::INFINITY;
+            // The original drawing ends at local y=.02. Sample the full
+            // width of the distal hand at that edge to determine its lift.
+            for dx in [-0.065, 0.0, 0.065] {
+                let p = Vec2::new(wrists[side].x + dx, 0.020);
+                let p = world.transform_point3(layered_point(p, elbows, wrists, drives));
+                min_y = min_y.min(p.y);
+                min_z = min_z.min(p.z);
+            }
+            Vec2::new(
+                (super::DESK_SURFACE_Y + 0.013 - min_y).max(0.0),
+                (super::desk::BACK_EDGE_Z + 0.065 - min_z).max(0.0),
+            )
+        });
+        Self {
+            world,
+            inverse: world.inverse(),
+            wrists,
+            offsets,
+        }
+    }
+
+    fn torso_point(&self, rest: Vec2) -> Vec3 {
+        // Camera-facing artwork can swing a lower corner in front of the
+        // tabletop even when the host root is comfortably behind it. Keep
+        // the cut-off garment behind the rear edge, with a soft transition
+        // above the table; the forearms have their own supported geometry.
+        let mut p = self.world.transform_point3(rest.extend(0.0));
+        let clearance = smoothstep((p.y - super::DESK_SURFACE_Y - 0.015) / 0.10);
+        let back = super::desk::BACK_EDGE_Z - 0.015;
+        p.z -= (p.z - back).max(0.0) * (1.0 - clearance);
+        self.inverse.transform_point3(p)
+    }
+
+    fn point(&self, rest: Vec2, moved: Vec3) -> Vec3 {
+        let mut p = self.world.transform_point3(moved);
+        let mut offset = Vec2::ZERO;
+        for side in 0..2 {
+            let delta = rest - self.wrists[side];
+            let radius = Vec2::new(delta.x / 0.127, delta.y / 0.115).length();
+            let weight = 1.0 - smoothstep((radius - 1.0) / 0.45);
+            offset = offset.max(self.offsets[side] * weight);
+        }
+        p.y += offset.x;
+        p.z += offset.y;
+        self.inverse.transform_point3(p)
+    }
+}
+
 fn gesture_drives(elapsed: f32, host: usize, engagement: f32, demo: Option<f32>) -> [f32; 2] {
     if let Some(gesture) = demo {
         return [
@@ -1200,7 +1277,13 @@ pub(crate) fn update(
             continue;
         }
         let index = rig.index;
-        let pose = session.poses[index];
+        let mut pose = session.poses[index];
+        if rig.layered.is_some()
+            && session.options.demo
+            && let Some(jaw) = session.options.demo_jaw
+        {
+            pose.jaw_open = jaw;
+        }
         let (jaw, width, height) = mouth_shape(pose, index);
         let Ok((_, host, _)) = q.hosts.get(parent.parent()) else {
             continue;
@@ -1268,6 +1351,7 @@ pub(crate) fn update(
         // One mesh and a single fragment shader blend opaque overlapping
         // pixels correctly; unlike two translucent layers, the background
         // cannot show through the middle of the face during a turn.
+        let mut arm_update = None;
         if let Some(mut mesh) = meshes.get_mut(&rig.body_mesh) {
             let mut positions = Vec::with_capacity(a.vertices.len());
             let mut uvs_a = Vec::with_capacity(a.vertices.len());
@@ -1308,20 +1392,53 @@ pub(crate) fn update(
                     uvs_b.push(sample_morphed(b, b_rest, morph, &landmarks, *p1).to_array());
                 }
             }
-            // All five draw layers share the identical continuous deformation
-            // at their edges. Separate per-side controls affect only the
-            // corresponding elbow/wrist area, instead of tearing the image
-            // at a cut or moving a shoulder with the whole seated figure.
-            if let Some(drives) = drives {
+            // The torso and forearms still share their continuous elbow
+            // deformation. The latter use separately supported distal
+            // geometry so a hand reaching forward cannot pull a patch of
+            // dress or trousers onto the opaque desk.
+            if let (Some(drives), Some(layered)) = (drives, &rig.layered) {
+                let support = TableSupport::new(
+                    host.compute_affine() * root.compute_affine(),
+                    elbows,
+                    wrists,
+                    drives,
+                );
+                let mut arms = Vec::with_capacity(positions.len());
                 for p in &mut positions {
-                    *p = layered_point(Vec2::new(p[0], p[1]), elbows, wrists, drives).to_array();
+                    let rest = Vec2::new(p[0], p[1]);
+                    let moved = layered_point(rest, elbows, wrists, drives);
+                    arms.push(support.point(rest, moved).to_array());
+                    // The torso is not part of the distal gesture. Keep
+                    // the original garment behind the table, sharing only
+                    // the little elbow translation at the attachment.
+                    let attached = rest
+                        + elbow_shift(rest, elbows[0], 1.0, drives[0])
+                        + elbow_shift(rest, elbows[1], -1.0, drives[1]);
+                    *p = support.torso_point(attached).to_array();
                 }
+                arm_update = Some((
+                    layered.arm_mesh.clone(),
+                    arms,
+                    uvs_a.clone(),
+                    uvs_b.clone(),
+                    front_data.clone(),
+                ));
             }
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs_a);
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
             if let Some(data) = front_data {
                 mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, data);
+            }
+        }
+        if let Some((handle, arms, uvs_a, uvs_b, data)) = arm_update
+            && let Some(mut arms_mesh) = meshes.get_mut(&handle)
+        {
+            arms_mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, arms);
+            arms_mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs_a);
+            arms_mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
+            if let Some(data) = data {
+                arms_mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, data);
             }
         }
         update_blend(
@@ -1449,6 +1566,49 @@ mod tests {
             layered_point(wrists[1], elbows, wrists, [0.0, 0.0]),
             layered_point(wrists[1], elbows, wrists, [1.0, 0.0])
         );
+    }
+
+    #[test]
+    fn supported_fingertips_stay_above_the_table_at_sampled_camera_angles() {
+        let config = ArtConfig::bundled().unwrap();
+        for (index, views) in config.hosts.iter().enumerate() {
+            let view = &views[2];
+            let elbows = std::array::from_fn(|side| fitted(view, elbow_uv(index, side, 2)));
+            let wrists = std::array::from_fn(|side| fitted(view, wrist_uv(index, side, 2)));
+            let host = super::super::host_rest(index);
+            for yaw in [-0.85_f32, -0.4, 0.0, 0.4, 0.85] {
+                let root =
+                    Transform::from_xyz(0.0, 0.0, 0.16).with_rotation(Quat::from_rotation_y(yaw));
+                let world = host.compute_affine() * root.compute_affine();
+                for drives in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 0.5], [1.0, 1.0]] {
+                    let support = TableSupport::new(world, elbows, wrists, drives);
+                    for side in 0..2 {
+                        for dx in [-0.035, 0.0, 0.035] {
+                            let uv = Vec2::new(wrist_uv(index, side, 2).x + dx, view.bounds.bottom);
+                            let point = fitted(view, uv);
+                            let moved = layered_point(point, elbows, wrists, drives);
+                            let p = world.transform_point3(support.point(point, moved));
+                            assert!(
+                                p.y >= super::super::DESK_SURFACE_Y + 0.007,
+                                "host {index}, yaw {yaw}, hand {side}: {p:?}"
+                            );
+                            assert!(
+                                p.z >= super::super::desk::BACK_EDGE_Z + 0.05,
+                                "host {index}, yaw {yaw}, hand {side}: {p:?}"
+                            );
+                        }
+                    }
+                    // The obscured garment cut is behind the table, not a
+                    // black or red patch protruding on top of it.
+                    for x in [-0.35, -0.15, 0.0, 0.15, 0.35] {
+                        let torso = world.transform_point3(support.torso_point(Vec2::new(x, 0.02)));
+                        assert!(torso.z < super::super::desk::BACK_EDGE_Z - 0.014);
+                    }
+                    let face = Vec3::new(0.0, 1.0, 0.0);
+                    assert!((support.point(face.truncate(), face) - face).length() < 1e-5);
+                }
+            }
+        }
     }
 
     #[test]

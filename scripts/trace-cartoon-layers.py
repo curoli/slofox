@@ -8,7 +8,7 @@ region after the torso, face, and forearms are identified.
 """
 import json
 from pathlib import Path
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets/avatars/cartoon"
@@ -96,6 +96,15 @@ def mask(who, view, spec):
     # trousers from moving with a hand where the two overlap.
     source = Image.open(ASSETS/f"{who}-art-{view}-idle.png").convert("RGBA").resize((SIZE,SIZE), Image.Resampling.BILINEAR)
     mask_pixels, art_pixels = image.load(), source.load()
+    # A two-pixel halo retains the darker nail/antialias fringe around the
+    # fingertips when the hand mesh moves independently from the torso.
+    # Restrict this to the distal portion, where there is no face or hair.
+    skin_outline = Image.new("L", (SIZE, SIZE))
+    skin_outline.putdata([
+        255 if a >= 24 and r > 90 and r > g + 22 and g > b + 8 else 0
+        for r, g, b, a in source.getdata()
+    ])
+    skin_outline = skin_outline.filter(ImageFilter.MaxFilter(5)).load()
     for y in range(SIZE):
         vy = y/(SIZE-1)
         for x in range(SIZE):
@@ -105,6 +114,12 @@ def mask(who, view, spec):
                 continue
             label = mask_pixels[x,y]
             skin = r > 90 and r > g + 22 and g > b + 8
+            if vy > (.86 if who == "jati" else .90) and skin_outline[x,y]:
+                # All fingertip pixels, including the fine edge, follow
+                # their own hand instead of being stranded in the clothing.
+                split = .536 if who == "jati" else (.56 if view == "right" else .53)
+                mask_pixels[x,y] = COLORS[4 if vx < split else 5]
+                continue
             if label in (COLORS[4],COLORS[5]):
                 if who=="jati" and (g < 77 and r > g*1.60):
                     mask_pixels[x,y] = COLORS[2]
