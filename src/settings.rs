@@ -41,15 +41,19 @@ pub(crate) enum Field {
     AutoCamera,
     Portrait,
     Christmas,
+    Cartoon,
+    ArtCartoon,
     Diagnostics,
     Camera,
 }
 
 impl Field {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 19] = [
         Self::Subtitle,
         Self::Date,
         Self::Christmas,
+        Self::Cartoon,
+        Self::ArtCartoon,
         Self::ChatGain,
         Self::MicGain,
         Self::Threshold,
@@ -82,6 +86,8 @@ impl Field {
             Self::AutoCamera => "Automatic camera",
             Self::Portrait => "Portrait framing",
             Self::Christmas => "Christmas decorations",
+            Self::Cartoon => "Cartoon 3D model (prototype)",
+            Self::ArtCartoon => "Cartoon artwork (2.5D prototype)",
             Self::Diagnostics => "Diagnostic overlay",
             Self::Camera => "Camera angle",
         }
@@ -127,6 +133,18 @@ impl Field {
             Self::AutoCamera => on_off(session.auto_camera),
             Self::Portrait => on_off(options.portrait_preview),
             Self::Christmas => on_off(options.christmas),
+            Self::Cartoon => match session.cartoon_status {
+                crate::studio::cartoon::Status::Unavailable => "Models not installed".into(),
+                crate::studio::cartoon::Status::Loading => "Loading models…".into(),
+                crate::studio::cartoon::Status::Invalid => "Model error; classic".into(),
+                crate::studio::cartoon::Status::Ready => on_off(options.cartoon_avatars),
+            },
+            Self::ArtCartoon => match session.art_status {
+                crate::studio::cartoon::Status::Unavailable => "Artwork not installed".into(),
+                crate::studio::cartoon::Status::Loading => "Loading artwork…".into(),
+                crate::studio::cartoon::Status::Invalid => "Artwork error; classic".into(),
+                crate::studio::cartoon::Status::Ready => on_off(options.cartoon_art),
+            },
             Self::Diagnostics => on_off(session.overlay),
         }
     }
@@ -206,6 +224,22 @@ impl Field {
             Self::AutoCamera => session.auto_camera = !session.auto_camera,
             Self::Portrait => session.options.portrait_preview = !session.options.portrait_preview,
             Self::Christmas => session.options.christmas = !session.options.christmas,
+            Self::Cartoon => {
+                if session.cartoon_status == crate::studio::cartoon::Status::Ready {
+                    session.options.cartoon_avatars = !session.options.cartoon_avatars;
+                    if session.options.cartoon_avatars {
+                        session.options.cartoon_art = false;
+                    }
+                }
+            }
+            Self::ArtCartoon => {
+                if session.art_status == crate::studio::cartoon::Status::Ready {
+                    session.options.cartoon_art = !session.options.cartoon_art;
+                    if session.options.cartoon_art {
+                        session.options.cartoon_avatars = false;
+                    }
+                }
+            }
             Self::Diagnostics => session.overlay = !session.overlay,
             Self::AudioDiagnostics => {
                 session.options.audio_diagnostics = !session.options.audio_diagnostics
@@ -667,7 +701,29 @@ mod tests {
             screenshot_taken: false,
             managed_chat_ready: false,
             active_formant_scales: [1.0; 2],
+            cartoon_status: Default::default(),
+            art_status: Default::default(),
         }
+    }
+
+    #[test]
+    fn cartoon_mode_requires_both_models_ready() {
+        let mut session = demo_session();
+        Field::Cartoon.toggle(&mut session);
+        assert!(!session.options.cartoon_avatars);
+        session.cartoon_status = crate::studio::cartoon::Status::Ready;
+        Field::Cartoon.toggle(&mut session);
+        assert!(session.options.cartoon_avatars);
+        Field::Cartoon.toggle(&mut session);
+        assert!(!session.options.cartoon_avatars);
+        Field::ArtCartoon.toggle(&mut session);
+        assert!(!session.options.cartoon_art);
+        session.art_status = crate::studio::cartoon::Status::Ready;
+        Field::ArtCartoon.toggle(&mut session);
+        assert!(session.options.cartoon_art);
+        Field::Cartoon.toggle(&mut session);
+        assert!(session.options.cartoon_avatars);
+        assert!(!session.options.cartoon_art);
     }
 
     #[test]

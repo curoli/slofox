@@ -383,11 +383,13 @@ fn cycle<T: Clone + PartialEq>(values: &[T], current: Option<&T>) -> Option<T> {
         )
     }
 }
+type RecordingActions<'w, 's> =
+    Query<'w, 's, (&'static Interaction, &'static Action), (Changed<Interaction>, With<Button>)>;
 pub(crate) fn interact(
     mut menu: ResMut<Menu>,
     mut ui: ResMut<RecordingUi>,
     mut session: ResMut<Session>,
-    actions: Query<(&Interaction, &Action), (Changed<Interaction>, With<Button>)>,
+    actions: RecordingActions,
 ) {
     if !menu.recording_open {
         return;
@@ -485,10 +487,11 @@ pub(crate) fn poll(mut ui: ResMut<RecordingUi>, mut session: ResMut<Session>) {
     if !ui.legacy {
         let status = ui.run.as_ref().map(AudioRun::status);
         let ready = status.as_ref() == Some(&RoutingStatus::Routed);
-        if ready && !session.managed_chat_ready {
-            if let Some(reader) = session.readers.first() {
-                reader.signal.clear_history();
-            }
+        if ready
+            && !session.managed_chat_ready
+            && let Some(reader) = session.readers.first()
+        {
+            reader.signal.clear_history();
         }
         session.managed_chat_ready = ready;
         if ui.last_route_status != status {
@@ -507,6 +510,10 @@ fn update_text<M: Component>(q: &mut Query<&mut Text, With<M>>, value: &str) {
     }
 }
 // All text query filters are disjoint by marker and explicit Without constraints.
+#[expect(
+    clippy::type_complexity,
+    reason = "Bevy ParamSet keeps each UI label query disjoint"
+)]
 pub(crate) fn refresh(
     menu: Res<Menu>,
     ui: Res<RecordingUi>,

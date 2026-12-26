@@ -60,6 +60,51 @@ pub fn skin_color(index: usize) -> Color {
     }
 }
 
+pub fn cartoon_skin_color(index: usize) -> Color {
+    if index == 0 {
+        Color::srgb_u8(227, 145, 94)
+    } else {
+        Color::srgb_u8(220, 169, 141)
+    }
+}
+
+pub fn cartoon_cloth_color(index: usize) -> Color {
+    if index == 0 {
+        Color::srgb_u8(171, 13, 37)
+    } else {
+        Color::srgb_u8(232, 209, 177)
+    }
+}
+
+pub fn cartoon_mesh(index: usize) -> Mesh {
+    let source = surface(index);
+    let skin = cartoon_skin_color(index).to_linear();
+    let cloth = cartoon_cloth_color(index).to_linear();
+    let colors: Vec<[f32; 4]> = source
+        .positions
+        .iter()
+        .zip(&source.weights)
+        .map(|(point, weights)| {
+            let point = Vec3::from_array(*point);
+            let color = if index == 1 {
+                // Preserve bare upper arms: the new sleeveless shirt covers the torso only.
+                let profile = profile(index, point.y);
+                let angle = (point.x / profile.x).atan2(point.z / profile.y);
+                let neckline = super::portrait::cartoon_neckline(index, angle);
+                let torso_coverage = 1.0 - smoothstep((point.y - neckline) / 0.012);
+                let arm = (weights[1] + weights[2]).clamp(0.0, 1.0);
+                skin.mix(&cloth, torso_coverage * (1.0 - arm))
+            } else {
+                skin
+            };
+            [color.red, color.green, color.blue, 1.0]
+        })
+        .collect();
+    let mut mesh = source.mesh();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
+
 fn smoothstep(value: f32) -> f32 {
     let value = value.clamp(0.0, 1.0);
     value * value * (3.0 - 2.0 * value)
@@ -570,6 +615,37 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
+
+    #[test]
+    fn cartoon_skin_keeps_the_existing_skinned_geometry() {
+        for index in 0..2 {
+            let original = surface(index).mesh();
+            let alternate = cartoon_mesh(index);
+            for attribute in [
+                Mesh::ATTRIBUTE_POSITION,
+                Mesh::ATTRIBUTE_NORMAL,
+                Mesh::ATTRIBUTE_JOINT_INDEX,
+                Mesh::ATTRIBUTE_JOINT_WEIGHT,
+            ] {
+                assert_eq!(
+                    original.attribute(attribute),
+                    alternate.attribute(attribute)
+                );
+            }
+            assert!(alternate.skinned_mesh_bounds().is_some());
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                alternate.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("missing colors")
+            };
+            assert!(
+                colors
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+            );
+        }
+    }
 
     #[test]
     fn chest_sits_below_shoulders_with_full_upper_contour_coverage() {

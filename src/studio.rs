@@ -8,8 +8,10 @@ use bevy::{
     render::view::NoIndirectDrawing,
 };
 
+pub(crate) mod art;
 mod attention;
 mod body;
+pub(crate) mod cartoon;
 mod christmas;
 mod decor;
 pub(crate) use christmas::refresh_theme;
@@ -369,6 +371,7 @@ fn arm_bounds(index: usize, side: f32) -> ArmBounds {
 
 struct Palette {
     skin: Handle<StandardMaterial>,
+    cartoon_skin: Option<Handle<StandardMaterial>>,
     body: Handle<StandardMaterial>,
     hair: Handle<StandardMaterial>,
     streak: Handle<StandardMaterial>,
@@ -476,7 +479,8 @@ fn host(
     palette: &Palette,
     bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
     index: usize,
-) {
+    cartoon_assets: Option<&AssetServer>,
+) -> Entity {
     let portrait = portrait::Portrait::for_host(index);
     let root = commands
         .spawn((Host { index }, host_rest(index), Visibility::default()))
@@ -495,6 +499,16 @@ fn host(
         },
         Transform::default(),
     );
+    if cartoon_assets.is_some() {
+        let mut mesh = portrait::cartoon_garment(index);
+        body::skin_garment(index, &mut mesh);
+        commands
+            .entity(garment_entity)
+            .insert(cartoon::VariantMesh {
+                classic: garment.clone(),
+                cartoon: meshes.add(mesh),
+            });
+    }
     if index == 1 {
         for button in 0..4 {
             let height = 0.15 + button as f32 * 0.1;
@@ -513,10 +527,24 @@ fn host(
     let head = commands.spawn((head_rest, Visibility::default())).id();
     commands.entity(root).add_child(head);
     animated(commands, head, index, PartKind::Head, head_rest);
+    let classic_head = if let Some(assets) = cartoon_assets {
+        let classic = commands
+            .spawn((
+                Transform::default(),
+                Visibility::Inherited,
+                cartoon::VariantVisibility { cartoon: false },
+                ChildOf(head),
+            ))
+            .id();
+        cartoon::spawn_head(commands, head, assets, index);
+        classic
+    } else {
+        head
+    };
     let face = meshes.add(portrait::face(index));
     object(
         commands,
-        Some(head),
+        Some(classic_head),
         &face,
         &palette.skin,
         Transform::default(),
@@ -525,7 +553,7 @@ fn host(
         let ear = ellipsoid(
             commands,
             geometry,
-            head,
+            classic_head,
             &palette.skin,
             if index == 0 {
                 Vec3::new(side * 0.219, 0.265, 0.015)
@@ -543,7 +571,7 @@ fn host(
             ellipsoid(
                 commands,
                 geometry,
-                head,
+                classic_head,
                 &palette.crease,
                 Vec3::new(side * 0.234, 0.267, 0.039),
                 Vec3::new(0.011, 0.034, 0.007),
@@ -558,7 +586,7 @@ fn host(
             side * if index == 0 { 0.10 } else { -0.04 },
         ));
         let eye = commands.spawn((eye_rest, Visibility::default())).id();
-        commands.entity(head).add_child(eye);
+        commands.entity(classic_head).add_child(eye);
         animated(commands, eye, index, PartKind::Eye, eye_rest);
         let sclera = meshes.add(portrait::eye());
         object(
@@ -626,7 +654,7 @@ fn host(
             };
             object(
                 commands,
-                Some(head),
+                Some(classic_head),
                 &geometry.sphere,
                 &palette.hair,
                 limb_transform(
@@ -641,7 +669,7 @@ fn host(
         ellipsoid(
             commands,
             geometry,
-            head,
+            classic_head,
             &palette.crease,
             Vec3::new(
                 side * portrait.nose_width * 0.57,
@@ -659,7 +687,7 @@ fn host(
     let [mouth_rest, upper_rest, lip_rest, teeth_rest] = mouth_geometry(index);
     let mouth = object(
         commands,
-        Some(head),
+        Some(classic_head),
         &geometry.sphere,
         &palette.dark,
         mouth_rest,
@@ -667,19 +695,25 @@ fn host(
     animated(commands, mouth, index, PartKind::Mouth, mouth_rest);
     let upper_lip = object(
         commands,
-        Some(head),
+        Some(classic_head),
         &upper_shape,
         &palette.lips,
         upper_rest,
     );
     animated(commands, upper_lip, index, PartKind::UpperLip, upper_rest);
     commands.entity(upper_lip).insert(upper_contour);
-    let lower_lip = object(commands, Some(head), &lower_shape, &palette.lips, lip_rest);
+    let lower_lip = object(
+        commands,
+        Some(classic_head),
+        &lower_shape,
+        &palette.lips,
+        lip_rest,
+    );
     animated(commands, lower_lip, index, PartKind::LowerLip, lip_rest);
     let tooth_shape = meshes.add(portrait::teeth());
     let teeth = object(
         commands,
-        Some(head),
+        Some(classic_head),
         &tooth_shape,
         &palette.white,
         teeth_rest,
@@ -702,7 +736,7 @@ fn host(
         );
         object(
             commands,
-            Some(head),
+            Some(classic_head),
             &geometry.sphere,
             &palette.streak,
             limb_transform(start, end, 0.0018),
@@ -713,7 +747,7 @@ fn host(
             let strand = meshes.add(portrait::crown_strand(index, side, strand));
             object(
                 commands,
-                Some(head),
+                Some(classic_head),
                 &strand,
                 &palette.streak,
                 Transform::default(),
@@ -723,7 +757,7 @@ fn host(
     let cap = meshes.add(portrait::hair_cap(index));
     object(
         commands,
-        Some(head),
+        Some(classic_head),
         &cap,
         &palette.hair,
         Transform::default(),
@@ -731,7 +765,7 @@ fn host(
     let back = meshes.add(portrait::back_hair(index));
     object(
         commands,
-        Some(head),
+        Some(classic_head),
         &back,
         &palette.hair,
         Transform::default(),
@@ -740,7 +774,7 @@ fn host(
         let tail = meshes.add(portrait::ponytail());
         object(
             commands,
-            Some(head),
+            Some(classic_head),
             &tail,
             &palette.hair,
             Transform::default(),
@@ -751,7 +785,7 @@ fn host(
             let hair = meshes.add(portrait::hair_lock(side, lock, false));
             object(
                 commands,
-                Some(head),
+                Some(classic_head),
                 &hair,
                 &palette.hair,
                 Transform::default(),
@@ -760,7 +794,7 @@ fn host(
                 let streak = meshes.add(portrait::hair_lock(side, lock, true));
                 object(
                     commands,
-                    Some(head),
+                    Some(classic_head),
                     &streak,
                     &palette.streak,
                     Transform::default(),
@@ -799,6 +833,12 @@ fn host(
                 transform,
             );
             animated(commands, hand, index, PartKind::Hand(side, part), transform);
+            if let Some(skin) = &palette.cartoon_skin {
+                commands.entity(hand).insert(cartoon::VariantMaterial {
+                    classic: palette.skin.clone(),
+                    cartoon: skin.clone(),
+                });
+            }
         }
         commands.entity(arm).insert(arm_bounds(index, side));
         joints.push(arm);
@@ -827,9 +867,16 @@ fn host(
     commands
         .entity(surface)
         .insert((rig.clone(), DynamicSkinnedMeshBounds, BodySkin));
+    if cartoon_assets.is_some() {
+        commands.entity(surface).insert(cartoon::VariantMesh {
+            classic: skin,
+            cartoon: meshes.add(body::cartoon_mesh(index)),
+        });
+    }
     commands
         .entity(garment_entity)
         .insert((rig, DynamicSkinnedMeshBounds));
+    root
 }
 
 pub fn setup(
@@ -839,7 +886,13 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    (files, assets): (Option<Res<cartoon::ModelFiles>>, Option<Res<AssetServer>>),
 ) {
+    let cartoon_assets = if files.as_ref().is_some_and(|f| f.has_glb()) {
+        assets.as_deref()
+    } else {
+        None
+    };
     let geometry = Geometry {
         sphere: meshes.add(Sphere::new(1.0).mesh().uv(24, 16)),
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
@@ -928,6 +981,8 @@ pub fn setup(
         let palette = if index == 0 {
             Palette {
                 skin: matte(&mut materials, body::skin_color(0)),
+                cartoon_skin: cartoon_assets
+                    .map(|_| matte(&mut materials, body::cartoon_skin_color(0))),
                 body: body_material.clone(),
                 hair: matte(&mut materials, Color::srgb_u8(18, 22, 23)),
                 streak: matte(&mut materials, Color::srgb_u8(30, 31, 30)),
@@ -940,6 +995,8 @@ pub fn setup(
         } else {
             Palette {
                 skin: matte(&mut materials, body::skin_color(1)),
+                cartoon_skin: cartoon_assets
+                    .map(|_| matte(&mut materials, body::cartoon_skin_color(1))),
                 body: body_material.clone(),
                 hair: matte(&mut materials, Color::srgb_u8(70, 53, 41)),
                 streak: matte(&mut materials, Color::srgb_u8(123, 106, 86)),
@@ -950,14 +1007,29 @@ pub fn setup(
                 dark: dark.clone(),
             }
         };
-        host(
+        let host_root = host(
             &mut commands,
             &mut meshes,
             &geometry,
             &palette,
             &mut bindposes,
             index,
+            cartoon_assets,
         );
+        if let (Some(config), Some(server)) = (
+            files.as_ref().and_then(|f| f.art.as_ref()),
+            assets.as_deref(),
+        ) {
+            art::spawn_host(
+                &mut commands,
+                host_root,
+                index,
+                config,
+                server,
+                &mut meshes,
+                &mut materials,
+            );
+        }
         let horizontal = if index == 0 { -0.76 } else { 0.76 };
         object(
             &mut commands,

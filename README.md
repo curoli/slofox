@@ -4,7 +4,54 @@ A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
 Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
 OBS records the app window and the two audio channels.
 
-![Studio with the framed Slofox logo](docs/studio-preview-2026-11-28-host-logo.png)
+![Studio with the framed Slofox logo](docs/studio-preview-2026-12-26-cartoon-classic.png)
+
+## Cartoon avatars (experimental, optional local models)
+
+Slofox can load an explicitly chosen pair of local GLB head models, use the
+existing audio-driven host/head/arm animation, and switch to red and champagne
+sleeveless clothing. The current studio remains the default. The models are not
+bundled: put your own compatible `jati.glb` and `oli.glb` in
+`$XDG_DATA_HOME/slofox/cartoon-models/` (default `~/.local/share/slofox/cartoon-models/`),
+or pass `--cartoon-model-dir DIRECTORY`. The loader accepts self-contained glTF
+2 binary scenes with no linked resources, cameras or lights, at most 48 MiB per
+file. Each requires uniquely named `EyeLeft`, `EyeRight`, `UpperLip`, `LowerLip`,
+`MouthInterior`, and `Teeth` animation pivots; optional `HairSwing` moves subtly.
+Both must load successfully before **F2 → Cartoon 3D model (prototype)** can
+switch the appearance. Missing/invalid models leave the original avatars visible.
+The setting is session-local and can also be requested at startup:
+
+```sh
+slofox --demo --clean --cartoon-avatars --portrait-preview --camera-angle left
+```
+
+This prototype uses the existing procedural upper-body rig; head assets are
+separate. It does not change the audio routing, OBS setup or recorded audio.
+The personal model files and reference portraits are deliberately not committed.
+
+### Artwork-based 2.5D alternative
+
+The optional artwork mode retains the 3D studio and audio pipeline, but uses
+local illustrated characters instead of the procedural bodies. It expects
+an `art.json` manifest (version 1) describing the normalized subject, face,
+idle mouth patch and speaking mouth patch for left/front/right views of each
+host, plus twelve self-contained PNGs named `jati-art-{left,front,right}-{idle,speech}.png`
+and the equivalent `oli` files. Each view is a textured, world-space image mesh;
+the mouth is a locally blended patch and the lower face mesh moves with the jaw.
+The existing attention system chooses the gaze view; transitions align the face
+and leave the torso in place. The independent jaw/rounded/wide envelope drives
+the mouth even during a gaze transition and simultaneous speech. Use
+`--demo --demo-overlap` for a synthetic, simultaneous-speech demonstration.
+This is a limited-angle prototype, not a fully rigged 3D replacement. Artwork
+mode does not yet support independently articulated arm gestures. It is mutually
+exclusive with the GLB model mode. Activate it with **F2 → Cartoon artwork
+(2.5D prototype)** or:
+
+```sh
+slofox --demo --clean --cartoon-art --cartoon-model-dir /path/to/private/models
+````
+
+Artwork/model files remain local; no portrait files ship with Slofox.
 
 ## Christmas studio (optional)
 
@@ -165,7 +212,7 @@ For a close comparison without audio capture:
 cargo run --locked -- --demo --clean --portrait-preview
 ```
 
-![Portrait view with Jati and Oli and their Slofox logo](docs/portrait-preview-2026-11-28-host-logo.png)
+![Portrait view with Jati and Oli and their Slofox logo](docs/portrait-preview-2026-12-26-cartoon-classic.png)
 
 Set the wall subtitle and calendar date with startup options, for example:
 
@@ -366,7 +413,7 @@ Gains change mouth sensitivity, not recorded volume. The threshold is a linear
 RMS noise gate. Each input has its own bounded, timestamped analysis buffer.
 Positive delay settings postpone that host's mouth movement by up to 2000 ms;
 use OBS audio offsets when the sound needs delaying instead. The screenshot
-option captures only the app window after five seconds; use a longer run when
+option captures only the app window after five seconds (or `--screenshot-after`); use a longer run when
 combining it with `--seconds`.
 
 `--fps` sets the frame pacing target (15–120 fps), not a guaranteed frame

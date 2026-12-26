@@ -80,7 +80,7 @@ fn star() -> Mesh {
     for i in 0..10 {
         let point = |index: usize| {
             let a = PI * 0.5 + index as f32 * TAU / 10.0;
-            let r = if index % 2 == 0 { 1.0 } else { 0.43 };
+            let r = if index.is_multiple_of(2) { 1.0 } else { 0.43 };
             [r * a.cos(), r * a.sin(), 0.0]
         };
         let a = point(i);

@@ -718,6 +718,98 @@ pub fn garment(index: usize) -> Mesh {
     indexed_surface(positions, indices).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
+// New wardrobe uses the existing skinned torso; no geometry changes to classic mode.
+pub(super) fn cartoon_neckline(index: usize, angle: f32) -> f32 {
+    if index == 0 {
+        garment_neckline(index, angle)
+    } else {
+        0.61 - 0.17 * angle.cos().max(0.0).powi(10) - 0.09 * angle.sin().abs().powi(10)
+    }
+}
+
+fn cartoon_cloth_point(index: usize, angle: f32, height: f32, offset: f32) -> [f32; 3] {
+    let profile = super::body::profile(index, height);
+    let horizontal = (profile.x + offset) * angle.sin();
+    let depth = (profile.y + offset) * angle.cos();
+    [
+        horizontal,
+        height,
+        depth + super::body::chest_offset(index, horizontal, height, depth),
+    ]
+}
+
+pub fn cartoon_garment(index: usize) -> Mesh {
+    let rings = 48;
+    let segments = 96;
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let mut colors = Vec::new();
+    let color = super::body::cartoon_cloth_color(index).to_linear();
+    for ring in 0..=rings {
+        let progress = ring as f32 / rings as f32;
+        for segment in 0..=segments {
+            let angle = segment as f32 / segments as f32 * 2.0 * PI;
+            let height = -0.10 + progress * (cartoon_neckline(index, angle) + 0.10);
+            let fold = (angle * 8.0 + height * 8.0).sin().powi(2) * 0.003;
+            positions.push(cartoon_cloth_point(index, angle, height, 0.006 + fold));
+            // Small tonal folds keep the satin-like color readable under studio lights.
+            let shade = 0.92 + 0.08 * (angle * 8.0 + height * 8.0).sin().abs();
+            colors.push([
+                color.red * shade,
+                color.green * shade,
+                color.blue * shade,
+                1.0,
+            ]);
+            if ring < rings && segment < segments {
+                connect_ring(&mut indices, ring, segment, segments);
+            }
+        }
+    }
+    if index == 0 {
+        // Two thin straps trace the curved shoulders, independent of the arm mesh.
+        for side in [-1.0, 1.0] {
+            let start = positions.len() as u32;
+            for i in 0..=48 {
+                let t = i as f32 / 48.0;
+                let angle = side * (0.50 + t * (PI - 1.0));
+                let base = cartoon_neckline(0, angle) - 0.014;
+                let height = base + (0.643 - base) * (t * PI).sin().max(0.0).powf(0.78);
+                for edge in [-0.010, 0.010] {
+                    positions.push(cartoon_cloth_point(0, angle, height + edge, 0.010));
+                    colors.push([color.red, color.green, color.blue, 1.0]);
+                }
+                if i < 48 {
+                    let k = start + i * 2;
+                    if side > 0.0 {
+                        indices.extend([k, k + 1, k + 2, k + 1, k + 3, k + 2]);
+                    } else {
+                        indices.extend([k, k + 2, k + 1, k + 1, k + 2, k + 3]);
+                    }
+                }
+            }
+        }
+    } else {
+        // Subtle turned collar points frame the open neckline, no bulky jacket or sleeves.
+        for side in [-1.0, 1.0] {
+            let start = positions.len() as u32;
+            for (angle, height, offset) in [
+                (0.23, 0.612, 0.013),
+                (0.53, 0.59, 0.021),
+                (0.34, 0.473, 0.022),
+            ] {
+                positions.push(cartoon_cloth_point(index, side * angle, height, offset));
+                colors.push([color.red * 0.94, color.green * 0.94, color.blue * 0.94, 1.0]);
+            }
+            if side > 0.0 {
+                indices.extend([start, start + 2, start + 1]);
+            } else {
+                indices.extend([start, start + 1, start + 2]);
+            }
+        }
+    }
+    indexed_surface(positions, indices).with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 pub fn smile(index: usize) -> Mesh {
     let mut mesh = Sphere::new(1.0).mesh().uv(32, 16);
     if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
@@ -744,6 +836,21 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
 
     use super::*;
+
+    #[test]
+    fn alternate_wardrobe_is_finite_and_uses_the_body_rig() {
+        for index in 0..2 {
+            let mut mesh = cartoon_garment(index);
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("missing positions")
+            };
+            assert!(positions.iter().flatten().all(|v| v.is_finite()));
+            super::super::body::skin_garment(index, &mut mesh);
+            assert!(mesh.skinned_mesh_bounds().is_some());
+        }
+    }
 
     #[test]
     fn raised_neckline_tracks_only_the_upper_chest_contours() {

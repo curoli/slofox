@@ -6,6 +6,22 @@ pub enum MouthMode {
     Volume,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CameraAngle {
+    Front,
+    Left,
+    Right,
+}
+impl CameraAngle {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Front => 0,
+            Self::Left => 1,
+            Self::Right => 2,
+        }
+    }
+}
+
 #[derive(Parser, Debug, Clone)]
 #[command(version, about = "Two audio-driven 3D talk show hosts for OBS")]
 pub struct Options {
@@ -17,9 +33,32 @@ pub struct Options {
     pub demo: bool,
     #[arg(
         long,
+        requires = "demo",
+        help = "Synthetic demo with two overlapping voices (never opens audio devices)"
+    )]
+    pub demo_overlap: bool,
+    #[arg(
+        long,
         help = "Decorate the studio for Christmas (also toggled through F2)"
     )]
     pub christmas: bool,
+    #[arg(
+        long,
+        help = "Use optional local Cartoon avatars (also toggled through F2)"
+    )]
+    pub cartoon_avatars: bool,
+    #[arg(
+        long,
+        conflicts_with = "cartoon_avatars",
+        help = "Use the optional artwork-based 2.5D avatars"
+    )]
+    pub cartoon_art: bool,
+    #[arg(
+        long,
+        value_name = "DIRECTORY",
+        help = "Directory holding local GLB models and/or artwork manifest and PNGs"
+    )]
+    pub cartoon_model_dir: Option<std::path::PathBuf>,
     #[arg(
         long,
         help = "List PipeWire devices and application/media names for tab routing"
@@ -75,6 +114,13 @@ pub struct Options {
     pub auto_camera: bool,
     #[arg(
         long,
+        value_enum,
+        default_value = "front",
+        help = "Initial studio camera angle"
+    )]
+    pub camera_angle: CameraAngle,
+    #[arg(
+        long,
         help = "Frame both faces closely for comparison with portrait references"
     )]
     pub portrait_preview: bool,
@@ -89,6 +135,8 @@ pub struct Options {
     pub seconds: Option<f32>,
     #[arg(long, help = "Save a PNG of the app window after five seconds")]
     pub screenshot: Option<String>,
+    #[arg(long, default_value_t = 5.0, value_parser = positive_float, help = "Elapsed seconds before capturing the screenshot")]
+    pub screenshot_after: f32,
 }
 
 fn calendar_date(value: &str) -> Result<chrono::NaiveDate, String> {
@@ -130,6 +178,17 @@ fn formant_scale(value: &str) -> Result<f32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_demo_requires_demo_and_art_styles_are_exclusive() {
+        assert!(Options::try_parse_from(["slofox", "--demo-overlap"]).is_err());
+        assert!(
+            Options::try_parse_from(["slofox", "--demo", "--demo-overlap"])
+                .unwrap()
+                .demo_overlap
+        );
+        assert!(Options::try_parse_from(["slofox", "--cartoon-art", "--cartoon-avatars"]).is_err());
+    }
 
     #[test]
     fn studio_subtitle_and_calendar_date_have_defaults_and_overrides() {
