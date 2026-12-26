@@ -4,6 +4,7 @@ use crate::Session;
 use bevy::{
     asset::{LoadState, RenderAssetUsages},
     ecs::system::SystemParam,
+    math::Affine3A,
     mesh::{Indices, PrimitiveTopology},
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
@@ -102,6 +103,48 @@ const BUNDLED_PNGS: [(&str, &[u8]); 20] = [
         include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-speech.png"),
     ),
 ];
+const BUNDLED_MASKS: [(&str, &[u8]); 10] = [
+    (
+        "jati-art-left-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-left-layers.png"),
+    ),
+    (
+        "jati-art-mid-left-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-left-layers.png"),
+    ),
+    (
+        "jati-art-front-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-front-layers.png"),
+    ),
+    (
+        "jati-art-mid-right-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-right-layers.png"),
+    ),
+    (
+        "jati-art-right-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-right-layers.png"),
+    ),
+    (
+        "oli-art-left-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-left-layers.png"),
+    ),
+    (
+        "oli-art-mid-left-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-left-layers.png"),
+    ),
+    (
+        "oli-art-front-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-front-layers.png"),
+    ),
+    (
+        "oli-art-mid-right-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-layers.png"),
+    ),
+    (
+        "oli-art-right-layers.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-right-layers.png"),
+    ),
+];
 const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
 const BLEND_SHADER: &str = "embedded://slofox/cartoon/art_blend.wgsl";
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -114,6 +157,18 @@ pub(crate) struct ArtBlend {
     #[texture(103)]
     #[sampler(104)]
     to_image: Handle<Image>,
+    // 0 is the original unmasked artwork; 1..=5 are exclusive semantic layers.
+    #[uniform(105)]
+    layer: Vec4,
+    #[texture(106)]
+    mask_from: Handle<Image>,
+    #[texture(107)]
+    mask_to: Handle<Image>,
+    #[texture(108)]
+    #[sampler(109)]
+    front_image: Handle<Image>,
+    #[texture(110)]
+    front_mask: Handle<Image>,
 }
 impl MaterialExtension for ArtBlend {
     fn fragment_shader() -> ShaderRef {
@@ -132,7 +187,7 @@ pub(crate) fn register_bundled_art(app: &mut App) {
         shader_path,
         include_bytes!("art_blend.wgsl"),
     );
-    for (name, bytes) in BUNDLED_PNGS {
+    for (name, bytes) in BUNDLED_PNGS.into_iter().chain(BUNDLED_MASKS) {
         let asset_path = Path::new("slofox/cartoon").join(name);
         registry.insert_asset(
             PathBuf::from("assets/avatars/cartoon").join(name),
@@ -445,11 +500,18 @@ pub(crate) struct ArtRig {
     body_material: Handle<ArtMaterial>,
     mouth_material: Handle<ArtMaterial>,
     mouth_entity: Entity,
+    layered: Option<LayeredRig>,
+}
+struct LayeredRig {
+    materials: [Handle<ArtMaterial>; 5],
+    arm_mesh: Handle<Mesh>,
+    gesture: super::gestures::GestureState,
 }
 struct ArtView {
     spec: ViewSpec,
     idle_image: Handle<Image>,
     mouth_image: Handle<Image>,
+    mask: Option<Handle<Image>>,
     mouth_rest: Transform,
     landmarks: [Vec2; LANDMARKS],
     vertices: Vec<DeformVertex>,
@@ -630,7 +692,12 @@ fn art_material(materials: &mut Assets<ArtMaterial>, image: Handle<Image>) -> Ha
         extension: ArtBlend {
             params: Vec4::new(0.0, 1.0, 0.0, 0.0),
             from_image: image.clone(),
-            to_image: image,
+            to_image: image.clone(),
+            layer: Vec4::ZERO,
+            mask_from: image.clone(),
+            mask_to: image.clone(),
+            front_image: image.clone(),
+            front_mask: image,
         },
     })
 }
@@ -638,11 +705,18 @@ pub(super) fn spawn_host(
     commands: &mut Commands,
     parent: Entity,
     index: usize,
-    config: &ArtConfig,
+    (config, use_layers): (&ArtConfig, bool),
     server: &AssetServer,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ArtMaterial>,
 ) {
+    // Layer boundaries were authored for the exact bundled drawings. Never
+    // attach them to a custom artwork manifest with unknown proportions.
+    let use_layers = use_layers
+        && config.hosts[index].len() == 5
+        && config.hosts[index]
+            .iter()
+            .all(|v| v.idle.starts_with(BUNDLED_PREFIX));
     let root = commands
         .spawn((
             Transform::from_xyz(0.0, 0.0, 0.16),
@@ -667,6 +741,8 @@ pub(super) fn spawn_host(
                 spec: spec.clone(),
                 idle_image: server.load(spec.idle.clone()),
                 mouth_image: server.load(spec.speech.clone()),
+                mask: use_layers
+                    .then(|| server.load(spec.idle.replace("-idle.png", "-layers.png"))),
                 mouth_rest: Transform::from_xyz(center.x, center.y, 0.002),
                 landmarks: spec.landmarks.map(|p| fitted(spec, p)),
                 vertices,
@@ -694,21 +770,81 @@ pub(super) fn spawn_host(
         true,
         None,
     );
+    let arm_mesh = use_layers.then(|| meshes.add(body.clone()));
     let body_mesh = meshes.add(body);
     let mouth_mesh = meshes.add(mouth);
     let body_material = art_material(materials, views[center_view].idle_image.clone());
     let mouth_material = art_material(materials, views[center_view].mouth_image.clone());
+    if use_layers {
+        // Transparent objects are sorted by their mesh centers (including
+        // the raised forearms). A small geometric offset alone cannot ensure
+        // the mouth is drawn after all five layers at every camera angle.
+        materials.get_mut(&mouth_material).unwrap().base.depth_bias = 0.75;
+    }
     commands.spawn((
         ArtLayer,
         Mesh3d(body_mesh.clone()),
         MeshMaterial3d(body_material.clone()),
         Transform::default(),
-        Visibility::Inherited,
+        if use_layers {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        },
         ChildOf(root),
     ));
+    let layered = if use_layers {
+        let mask = views[center_view].mask.as_ref().unwrap();
+        let layer_materials = std::array::from_fn(|i| {
+            let material = art_material(materials, views[center_view].idle_image.clone());
+            let mut m = materials.get_mut(&material).unwrap();
+            m.extension.layer.x = (i + 1) as f32;
+            m.extension.mask_from = mask.clone();
+            m.extension.mask_to = mask.clone();
+            m.extension.front_image = views[center_view].idle_image.clone();
+            m.extension.front_mask = mask.clone();
+            material
+        });
+        let arm_mesh = arm_mesh.expect("layered artwork has a forearm mesh");
+        // Rear hair / ears, torso and upper arms, front hair / face, left and right forearm.
+        for (i, material) in layer_materials.iter().enumerate() {
+            // Keep the original continuous surface at the elbow joins.
+            // Only the two forearm labels use the additionally supported
+            // hand mesh: clothing must not be dragged onto the tabletop.
+            commands.spawn((
+                ArtLayer,
+                Name::new(
+                    [
+                        "Rear hair and ears",
+                        "Neck, torso and upper arms",
+                        "Face and front hair",
+                        "Image-left forearm",
+                        "Image-right forearm",
+                    ][i],
+                ),
+                Mesh3d(if i >= 3 {
+                    arm_mesh.clone()
+                } else {
+                    body_mesh.clone()
+                }),
+                MeshMaterial3d(material.clone()),
+                Transform::default(),
+                Visibility::Inherited,
+                ChildOf(root),
+            ));
+        }
+        Some(LayeredRig {
+            materials: layer_materials,
+            arm_mesh,
+            gesture: Default::default(),
+        })
+    } else {
+        None
+    };
     let mouth_entity = commands
         .spawn((
             ArtLayer,
+            Name::new("Mouth overlay"),
             Mesh3d(mouth_mesh.clone()),
             MeshMaterial3d(mouth_material.clone()),
             views[center_view].mouth_rest,
@@ -728,6 +864,7 @@ pub(super) fn spawn_host(
         body_material,
         mouth_material,
         mouth_entity,
+        layered,
     });
 }
 fn unfit(spec: &ViewSpec, point: Vec2) -> Vec2 {
@@ -808,6 +945,170 @@ fn sample_morphed(
         source_rest
     };
     unfit(&view.spec, source)
+}
+
+// Elbow landmarks (image left/right, not anatomical handedness).
+fn elbow_uv(index: usize, side: usize, view: usize) -> Vec2 {
+    let (x, y) = match (index, side) {
+        (0, 0) => (0.265, 0.817),
+        (0, _) => (0.779, 0.817),
+        (1, 0) => (if view == 4 { 0.219 } else { 0.185 }, 0.823),
+        _ => (if view == 4 { 0.838 } else { 0.803 }, 0.823),
+    };
+    Vec2::new(x, y)
+}
+
+fn elbow_shift(point: Vec2, elbow: Vec2, direction: f32, drive: f32) -> Vec2 {
+    // Anchor the shoulder and the trunk; only the immediate elbow
+    // neighbourhood follows the upper arm. Both adjoining layers share it.
+    let influence = smoothstep(1.0 - point.distance(elbow) / 0.16);
+    Vec2::new(-direction * 0.021, 0.014) * drive * influence
+}
+fn forearm_point(point: Vec2, elbow: Vec2, side: usize, drive: f32) -> Vec3 {
+    let direction = if side == 0 { 1.0 } else { -1.0 };
+    let d = point - elbow;
+    // At the cut line, the forearm and upper arm have the same location.
+    // Gradually translate toward the hand, without rotating the seam.
+    let weight = smoothstep((d.x * direction - 0.009) / 0.13);
+    let shift = elbow_shift(point, elbow, direction, drive);
+    // Keep the entire hand in one small translational gesture instead of
+    // twisting individual fingers with a varying per-vertex rotation.
+    let moved =
+        point + shift + Vec2::new(-direction * 0.012 * drive, 0.038 + 0.085 * drive) * weight;
+    // Forward at the wrist, anchored at the elbow behind the desk.
+    moved.extend(0.14 * weight)
+}
+
+fn head_transition(front_y: f32) -> f32 {
+    smoothstep((front_y - 0.57) / 0.28)
+}
+
+fn anchored_body_rest(front: Vec2, morph: Vec2) -> Vec2 {
+    // All lower parts use the frontal shape, regardless of gaze. Transition
+    // smoothly through the shoulders and neck into the full facial morph.
+    let head = head_transition(front.y);
+    front.lerp(morph, head)
+}
+
+fn wrist_uv(index: usize, side: usize, view: usize) -> Vec2 {
+    let x = match (index, side) {
+        (0, 0) => 0.42,
+        (0, _) => 0.645,
+        (1, 0) => {
+            if view == 4 {
+                0.377
+            } else {
+                0.335
+            }
+        }
+        _ => {
+            if view == 4 {
+                0.75
+            } else {
+                0.715
+            }
+        }
+    };
+    Vec2::new(x, 0.94)
+}
+fn arm_influence(point: Vec2, elbow: Vec2, wrist: Vec2) -> f32 {
+    let segment = wrist - elbow;
+    let t = ((point - elbow).dot(segment) / segment.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    let distance = point.distance(elbow + t * segment);
+    // Shared transition across the cut prevents a moving hand from
+    // opening a hole in the unpainted torso underneath the original arm.
+    let width = 1.0 - smoothstep((distance - 0.080) / 0.075);
+    let below = smoothstep((elbow.y - point.y + 0.006) / 0.07);
+    width * below
+}
+fn layered_point(point: Vec2, elbows: [Vec2; 2], wrists: [Vec2; 2], drives: [f32; 2]) -> Vec3 {
+    let mut result = point.extend(0.0);
+    for side in 0..2 {
+        let direction = if side == 0 { 1.0 } else { -1.0 };
+        let shift = elbow_shift(point, elbows[side], direction, drives[side]);
+        let base = (point + shift).extend(0.0);
+        let moved = forearm_point(point, elbows[side], side, drives[side]);
+        let influence = arm_influence(point, elbows[side], wrists[side]);
+        result += base - point.extend(0.0) + (moved - base) * influence;
+    }
+    result
+}
+
+// Keep each hand's distal region over the table by translating it as a
+// whole, not flattening individual fingers onto the tabletop. Use world
+// coordinates to keep the sampled fingertips in front of the rear edge
+// even at side cameras. Feather each hand's correction near the cut seams.
+struct TableSupport {
+    world: Affine3A,
+    inverse: Affine3A,
+    wrists: [Vec2; 2],
+    offsets: [Vec2; 2],
+}
+impl TableSupport {
+    fn new(world: Affine3A, elbows: [Vec2; 2], wrists: [Vec2; 2], drives: [f32; 2]) -> Self {
+        let offsets = std::array::from_fn(|side| {
+            let mut min_y = f32::INFINITY;
+            let mut min_z = f32::INFINITY;
+            // The original drawing ends at local y=.02. Sample the full
+            // width of the distal hand at that edge to determine its lift.
+            for dx in [-0.065, 0.0, 0.065] {
+                let p = Vec2::new(wrists[side].x + dx, 0.020);
+                let p = world.transform_point3(layered_point(p, elbows, wrists, drives));
+                min_y = min_y.min(p.y);
+                min_z = min_z.min(p.z);
+            }
+            Vec2::new(
+                (super::DESK_SURFACE_Y + 0.013 - min_y).max(0.0),
+                (super::desk::BACK_EDGE_Z + 0.065 - min_z).max(0.0),
+            )
+        });
+        Self {
+            world,
+            inverse: world.inverse(),
+            wrists,
+            offsets,
+        }
+    }
+
+    fn torso_point(&self, rest: Vec2) -> Vec3 {
+        // Camera-facing artwork can swing a lower corner in front of the
+        // tabletop even when the host root is comfortably behind it. Keep
+        // the cut-off garment behind the rear edge, with a soft transition
+        // above the table; the forearms have their own supported geometry.
+        let mut p = self.world.transform_point3(rest.extend(0.0));
+        let clearance = smoothstep((p.y - super::DESK_SURFACE_Y - 0.015) / 0.10);
+        let back = super::desk::BACK_EDGE_Z - 0.015;
+        p.z -= (p.z - back).max(0.0) * (1.0 - clearance);
+        self.inverse.transform_point3(p)
+    }
+
+    fn point(&self, rest: Vec2, moved: Vec3) -> Vec3 {
+        let mut p = self.world.transform_point3(moved);
+        let mut offset = Vec2::ZERO;
+        for side in 0..2 {
+            let delta = rest - self.wrists[side];
+            let radius = Vec2::new(delta.x / 0.127, delta.y / 0.115).length();
+            let weight = 1.0 - smoothstep((radius - 1.0) / 0.45);
+            offset = offset.max(self.offsets[side] * weight);
+        }
+        p.y += offset.x;
+        p.z += offset.y;
+        self.inverse.transform_point3(p)
+    }
+}
+
+fn gesture_drives(elapsed: f32, host: usize, engagement: f32, demo: Option<f32>) -> [f32; 2] {
+    if let Some(gesture) = demo {
+        return [
+            (1.0 - (gesture - 1.0).abs()).max(0.0),
+            (gesture - 1.0).max(0.0),
+        ];
+    }
+    std::array::from_fn(|side| {
+        let phase = elapsed * 1.25 + host as f32 * 1.31 + side as f32 * 2.4;
+        let pulse = (0.5 + 0.5 * phase.sin()).powi(2);
+        engagement * pulse
+    })
 }
 
 fn update_blend(
@@ -924,7 +1225,10 @@ pub(crate) fn update(
         for (_, _, _, rig) in &q.roots {
             roots += 1;
             for v in &rig.views {
-                for id in [v.idle_image.id(), v.mouth_image.id()] {
+                for id in [v.idle_image.id(), v.mouth_image.id()]
+                    .into_iter()
+                    .chain(v.mask.iter().map(|m| m.id()))
+                {
                     ready &= server.is_loaded_with_dependencies(id);
                     failed |= matches!(server.load_state(id), LoadState::Failed(_));
                 }
@@ -973,7 +1277,13 @@ pub(crate) fn update(
             continue;
         }
         let index = rig.index;
-        let pose = session.poses[index];
+        let mut pose = session.poses[index];
+        if rig.layered.is_some()
+            && session.options.demo
+            && let Some(jaw) = session.options.demo_jaw
+        {
+            pose.jaw_open = jaw;
+        }
         let (jaw, width, height) = mouth_shape(pose, index);
         let Ok((_, host, _)) = q.hosts.get(parent.parent()) else {
             continue;
@@ -1019,21 +1329,52 @@ pub(crate) fn update(
         } else {
             0.0
         };
+        let drives = rig.layered.as_mut().map(|layered| {
+            let engagement = layered.gesture.update(time.delta_secs(), pose.jaw_open);
+            gesture_drives(
+                time.elapsed_secs(),
+                index,
+                engagement,
+                session.options.demo_gesture,
+            )
+        });
         let a = &rig.views[lower];
         let b = &rig.views[upper];
+        let center_view = last / 2;
+        let front = &rig.views[center_view];
+        let elbows: [Vec2; 2] =
+            std::array::from_fn(|side| fitted(&front.spec, elbow_uv(index, side, center_view)));
+        let wrists: [Vec2; 2] =
+            std::array::from_fn(|side| fitted(&front.spec, wrist_uv(index, side, center_view)));
         let landmarks = std::array::from_fn(|i| a.landmarks[i].lerp(b.landmarks[i], blend));
         let jaw_displacement = if index == 0 { 0.022 } else { 0.043 };
         // One mesh and a single fragment shader blend opaque overlapping
         // pixels correctly; unlike two translucent layers, the background
         // cannot show through the middle of the face during a turn.
+        let mut arm_update = None;
         if let Some(mut mesh) = meshes.get_mut(&rig.body_mesh) {
             let mut positions = Vec::with_capacity(a.vertices.len());
             let mut uvs_a = Vec::with_capacity(a.vertices.len());
             let mut uvs_b = Vec::with_capacity(b.vertices.len());
-            for (p0, p1) in a.vertices.iter().zip(&b.vertices) {
+            let mut front_data = rig
+                .layered
+                .as_ref()
+                .map(|_| Vec::with_capacity(a.vertices.len()));
+            for (vertex_index, (p0, p1)) in a.vertices.iter().zip(&b.vertices).enumerate() {
                 let a_rest = Vec2::new(p0.rest[0], p0.rest[1]);
                 let b_rest = Vec2::new(p1.rest[0], p1.rest[1]);
-                let rest = a_rest.lerp(b_rest, blend);
+                let morph = a_rest.lerp(b_rest, blend);
+                let rest = if rig.layered.is_some() {
+                    let p = front.vertices[vertex_index].rest;
+                    let p = Vec2::new(p[0], p[1]);
+                    if let Some(data) = &mut front_data {
+                        let uv = unfit(&front.spec, p);
+                        data.push([uv.x, uv.y, head_transition(p.y), 1.0]);
+                    }
+                    anchored_body_rest(p, morph)
+                } else {
+                    morph
+                };
                 let jaw_weight = p0.jaw_weight + (p1.jaw_weight - p0.jaw_weight) * blend;
                 let eye_weight = p0.eye_weight + (p1.eye_weight - p0.eye_weight) * blend;
                 let eye_delta = p0.eye_delta + (p1.eye_delta - p0.eye_delta) * blend;
@@ -1047,13 +1388,58 @@ pub(crate) fn update(
                     uvs_a.push(unfit(&a.spec, a_rest).to_array());
                     uvs_b.push(unfit(&b.spec, b_rest).to_array());
                 } else {
-                    uvs_a.push(sample_morphed(a, a_rest, rest, &landmarks, *p0).to_array());
-                    uvs_b.push(sample_morphed(b, b_rest, rest, &landmarks, *p1).to_array());
+                    uvs_a.push(sample_morphed(a, a_rest, morph, &landmarks, *p0).to_array());
+                    uvs_b.push(sample_morphed(b, b_rest, morph, &landmarks, *p1).to_array());
                 }
+            }
+            // The torso and forearms still share their continuous elbow
+            // deformation. The latter use separately supported distal
+            // geometry so a hand reaching forward cannot pull a patch of
+            // dress or trousers onto the opaque desk.
+            if let (Some(drives), Some(layered)) = (drives, &rig.layered) {
+                let support = TableSupport::new(
+                    host.compute_affine() * root.compute_affine(),
+                    elbows,
+                    wrists,
+                    drives,
+                );
+                let mut arms = Vec::with_capacity(positions.len());
+                for p in &mut positions {
+                    let rest = Vec2::new(p[0], p[1]);
+                    let moved = layered_point(rest, elbows, wrists, drives);
+                    arms.push(support.point(rest, moved).to_array());
+                    // The torso is not part of the distal gesture. Keep
+                    // the original garment behind the table, sharing only
+                    // the little elbow translation at the attachment.
+                    let attached = rest
+                        + elbow_shift(rest, elbows[0], 1.0, drives[0])
+                        + elbow_shift(rest, elbows[1], -1.0, drives[1]);
+                    *p = support.torso_point(attached).to_array();
+                }
+                arm_update = Some((
+                    layered.arm_mesh.clone(),
+                    arms,
+                    uvs_a.clone(),
+                    uvs_b.clone(),
+                    front_data.clone(),
+                ));
             }
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs_a);
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
+            if let Some(data) = front_data {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, data);
+            }
+        }
+        if let Some((handle, arms, uvs_a, uvs_b, data)) = arm_update
+            && let Some(mut arms_mesh) = meshes.get_mut(&handle)
+        {
+            arms_mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, arms);
+            arms_mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs_a);
+            arms_mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
+            if let Some(data) = data {
+                arms_mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, data);
+            }
         }
         update_blend(
             &mut materials,
@@ -1068,6 +1454,27 @@ pub(crate) fn update(
                 .filter(|c| c.inner.is_some())
                 .map(|_| lower.abs_diff(last / 2) <= upper.abs_diff(last / 2)),
         );
+        if let (Some(layered), Some(ma), Some(mb)) = (&rig.layered, &a.mask, &b.mask) {
+            for handle in &layered.materials {
+                update_blend(
+                    &mut materials,
+                    handle,
+                    &a.idle_image,
+                    &b.idle_image,
+                    blend,
+                    1.0,
+                    a.spec
+                        .contour
+                        .as_ref()
+                        .filter(|c| c.inner.is_some())
+                        .map(|_| lower.abs_diff(last / 2) <= upper.abs_diff(last / 2)),
+                );
+                if let Some(mut material) = materials.get_mut(handle) {
+                    material.extension.mask_from = ma.clone();
+                    material.extension.mask_to = mb.clone();
+                }
+            }
+        }
         if let Some(mut mesh) = meshes.get_mut(&rig.mouth_mesh) {
             let mut positions = Vec::with_capacity(169);
             let mut uvs_a = Vec::with_capacity(169);
@@ -1094,7 +1501,7 @@ pub(crate) fn update(
             *t = Transform::from_xyz(
                 mouth_anchor.x,
                 mouth_anchor.y - jaw * if index == 0 { 0.012 } else { 0.024 },
-                0.002,
+                if rig.layered.is_some() { 0.005 } else { 0.002 },
             )
             .with_scale(Vec3::new(width, height, 1.0));
             *vis = if jaw > 0.015 {
@@ -1117,6 +1524,93 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layered_torso_is_anchored_but_head_follows_gaze() {
+        let front = Vec2::new(0.1, 0.3);
+        assert_eq!(anchored_body_rest(front, front + Vec2::X * 0.1), front);
+        let head = Vec2::new(0.1, 1.0);
+        let target = head + Vec2::X * 0.1;
+        assert_eq!(anchored_body_rest(head, target), target);
+        assert!(
+            BUNDLED_MASKS
+                .iter()
+                .all(|(_, bytes)| png_header_dimensions(bytes) == Some((768, 768)))
+        );
+    }
+    #[test]
+    fn forearm_stays_attached_and_moves_independently() {
+        let elbow = Vec2::new(-0.2, 0.25);
+        let hand = elbow + Vec2::new(0.2, -0.1);
+        for drive in [0.0, 0.5, 1.0] {
+            let moved_elbow = forearm_point(elbow, elbow, 0, drive);
+            assert!(
+                (moved_elbow.truncate() - (elbow + elbow_shift(elbow, elbow, 1.0, drive))).length()
+                    < 1e-6
+            );
+            assert_eq!(moved_elbow.z, 0.0);
+        }
+        let idle = forearm_point(hand, elbow, 0, 0.0);
+        let raised = forearm_point(hand, elbow, 0, 1.0);
+        assert!(raised.y > idle.y && raised.z > 0.1);
+        assert_eq!(gesture_drives(5.0, 0, 1.0, Some(0.0)), [0.0, 0.0]);
+        assert_eq!(gesture_drives(5.0, 0, 1.0, Some(1.0)), [1.0, 0.0]);
+        assert_eq!(gesture_drives(5.0, 0, 1.0, Some(2.0)), [0.0, 1.0]);
+        let elbows = [Vec2::new(-0.3, 0.22), Vec2::new(0.3, 0.22)];
+        let wrists = [Vec2::new(-0.1, 0.07), Vec2::new(0.1, 0.07)];
+        let face = Vec2::new(0.0, 1.0);
+        assert_eq!(
+            layered_point(face, elbows, wrists, [1.0, 1.0]),
+            face.extend(0.0)
+        );
+        assert_eq!(
+            layered_point(wrists[1], elbows, wrists, [0.0, 0.0]),
+            layered_point(wrists[1], elbows, wrists, [1.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn supported_fingertips_stay_above_the_table_at_sampled_camera_angles() {
+        let config = ArtConfig::bundled().unwrap();
+        for (index, views) in config.hosts.iter().enumerate() {
+            let view = &views[2];
+            let elbows = std::array::from_fn(|side| fitted(view, elbow_uv(index, side, 2)));
+            let wrists = std::array::from_fn(|side| fitted(view, wrist_uv(index, side, 2)));
+            let host = super::super::host_rest(index);
+            for yaw in [-0.85_f32, -0.4, 0.0, 0.4, 0.85] {
+                let root =
+                    Transform::from_xyz(0.0, 0.0, 0.16).with_rotation(Quat::from_rotation_y(yaw));
+                let world = host.compute_affine() * root.compute_affine();
+                for drives in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 0.5], [1.0, 1.0]] {
+                    let support = TableSupport::new(world, elbows, wrists, drives);
+                    for side in 0..2 {
+                        for dx in [-0.035, 0.0, 0.035] {
+                            let uv = Vec2::new(wrist_uv(index, side, 2).x + dx, view.bounds.bottom);
+                            let point = fitted(view, uv);
+                            let moved = layered_point(point, elbows, wrists, drives);
+                            let p = world.transform_point3(support.point(point, moved));
+                            assert!(
+                                p.y >= super::super::DESK_SURFACE_Y + 0.007,
+                                "host {index}, yaw {yaw}, hand {side}: {p:?}"
+                            );
+                            assert!(
+                                p.z >= super::super::desk::BACK_EDGE_Z + 0.05,
+                                "host {index}, yaw {yaw}, hand {side}: {p:?}"
+                            );
+                        }
+                    }
+                    // The obscured garment cut is behind the table, not a
+                    // black or red patch protruding on top of it.
+                    for x in [-0.35, -0.15, 0.0, 0.15, 0.35] {
+                        let torso = world.transform_point3(support.torso_point(Vec2::new(x, 0.02)));
+                        assert!(torso.z < super::super::desk::BACK_EDGE_Z - 0.014);
+                    }
+                    let face = Vec3::new(0.0, 1.0, 0.0);
+                    assert!((support.point(face.truncate(), face) - face).length() < 1e-5);
+                }
+            }
+        }
+    }
+
     #[test]
     fn normalized_alpha_blend_preserves_opaque_overlap() {
         for blend in [0.0, 0.25, 0.5, 0.75, 1.0] {

@@ -883,6 +883,7 @@ type AvatarAssets<'w> = (
     Option<Res<'w, cartoon::ModelFiles>>,
     Option<Res<'w, AssetServer>>,
     Option<ResMut<'w, Assets<art::ArtMaterial>>>,
+    Option<Res<'w, crate::Session>>,
 );
 
 pub fn setup(
@@ -892,7 +893,7 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    (files, assets, mut art_materials): AvatarAssets,
+    (files, assets, mut art_materials, session): AvatarAssets,
 ) {
     let cartoon_assets = if files.as_ref().is_some_and(|f| f.has_glb()) {
         assets.as_deref()
@@ -1031,7 +1032,10 @@ pub fn setup(
                 &mut commands,
                 host_root,
                 index,
-                config,
+                (
+                    config,
+                    session.as_ref().is_some_and(|s| s.options.layered_avatars),
+                ),
                 server,
                 &mut meshes,
                 art_materials,
