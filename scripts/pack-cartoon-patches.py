@@ -17,7 +17,10 @@ source_dir = root / 'source'
 for host, views in manifest['hosts'].items():
     for look, spec in views.items():
         name = f'{host}-art-{look}-speech.png'
-        with Image.open(source_dir / name) as image:
+        source_view = spec.get("speech_source_view", look)
+        if source_view != look and not (look in ("mid-left", "mid-right") and source_view == "front"):
+            raise ValueError("Unsupported speech source view")
+        with Image.open(source_dir / f"{host}-art-{source_view}-speech.png") as image:
             width, height = image.size
             source = spec.setdefault('speech_source_patch', spec['speech_patch'])
             left, top, right, bottom = source

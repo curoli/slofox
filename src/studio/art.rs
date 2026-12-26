@@ -20,7 +20,7 @@ const LANDMARKS: usize = 10;
 // These generated character illustrations are released with Slofox under
 // MIT OR Apache-2.0. No source photographs or private GLB files are included.
 const BUNDLED_MANIFEST: &[u8] = include_bytes!("../../assets/avatars/cartoon/art.json");
-const BUNDLED_PNGS: [(&str, &[u8]); 12] = [
+const BUNDLED_PNGS: [(&str, &[u8]); 20] = [
     (
         "jati-art-left-idle.png",
         include_bytes!("../../assets/avatars/cartoon/jati-art-left-idle.png"),
@@ -68,6 +68,38 @@ const BUNDLED_PNGS: [(&str, &[u8]); 12] = [
     (
         "oli-art-right-speech.png",
         include_bytes!("../../assets/avatars/cartoon/oli-art-right-speech.png"),
+    ),
+    (
+        "jati-art-mid-left-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-left-idle.png"),
+    ),
+    (
+        "jati-art-mid-left-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-left-speech.png"),
+    ),
+    (
+        "jati-art-mid-right-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-right-idle.png"),
+    ),
+    (
+        "jati-art-mid-right-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-right-speech.png"),
+    ),
+    (
+        "oli-art-mid-left-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-left-idle.png"),
+    ),
+    (
+        "oli-art-mid-left-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-left-speech.png"),
+    ),
+    (
+        "oli-art-mid-right-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-idle.png"),
+    ),
+    (
+        "oli-art-mid-right-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-speech.png"),
     ),
 ];
 const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
@@ -209,7 +241,7 @@ pub(super) fn png_header_dimensions(header: &[u8]) -> Option<(u32, u32)> {
 }
 impl ArtConfig {
     pub(crate) fn load(directory: &Path) -> Option<Self> {
-        let manifest = super::cartoon::read_bounded(&directory.join("art.json"), 32 * 1024)?;
+        let manifest = super::cartoon::read_bounded(&directory.join("art.json"), 64 * 1024)?;
         let mut images = Vec::new();
         let mut decoded = 0u64;
         let mut compressed = 0u64;
@@ -972,7 +1004,9 @@ pub(crate) fn update(
         let key = (rig.look * last as f32 * 0.5).clamp(0.0, last as f32);
         let lower = key.floor() as usize;
         let upper = (lower + 1).min(last);
-        let blend = smoothstep(key - lower as f32);
+        // The global gaze already eases at each end. Do not pause at the
+        // independently drawn intermediate keys.
+        let blend = key - lower as f32;
         let mouth_anchor = rig.views[lower]
             .mouth_rest
             .translation
@@ -1106,10 +1140,10 @@ mod tests {
         assert!(alpha(1.0, 0.0, 0.5) < 0.03);
     }
     #[test]
-    fn bundled_art_has_all_six_valid_views_and_twelve_images() {
+    fn bundled_art_has_all_ten_valid_views_and_twenty_images() {
         let art = ArtConfig::bundled().expect("bundled illustrations must be valid");
         for host in &art.hosts {
-            assert_eq!(host.len(), 3);
+            assert_eq!(host.len(), 5);
             for view in host {
                 assert!(view.idle.starts_with(BUNDLED_PREFIX));
                 assert!(view.speech.starts_with(BUNDLED_PREFIX));
