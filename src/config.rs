@@ -37,6 +37,8 @@ pub struct Options {
         help = "Synthetic demo with two overlapping voices (never opens audio devices)"
     )]
     pub demo_overlap: bool,
+    #[arg(long, requires = "demo", value_parser = demo_gaze, help = "Freeze artwork gaze for visual QA: 0=left, 1=front, 2=right; fractions sample the live morph")]
+    pub demo_gaze: Option<f32>,
     #[arg(
         long,
         help = "Decorate the studio for Christmas (also toggled through F2)"
@@ -175,6 +177,15 @@ fn calendar_date(value: &str) -> Result<chrono::NaiveDate, String> {
     Ok(date)
 }
 
+fn demo_gaze(value: &str) -> Result<f32, String> {
+    let number: f32 = value.parse().map_err(|_| "expected a number")?;
+    if number.is_finite() && (0.0..=2.0).contains(&number) {
+        Ok(number)
+    } else {
+        Err("expected a gaze between 0 and 2".into())
+    }
+}
+
 fn positive_float(value: &str) -> Result<f32, String> {
     let number: f32 = value.parse().map_err(|_| "expected a number")?;
     if number.is_finite() && number > 0.0 {
@@ -206,6 +217,19 @@ fn formant_scale(value: &str) -> Result<f32, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn fixed_gaze_is_bounded_and_demo_only() {
+        assert_eq!(
+            Options::try_parse_from(["slofox", "--demo", "--demo-gaze", "0.5"])
+                .unwrap()
+                .demo_gaze,
+            Some(0.5)
+        );
+        for invalid in ["-0.1", "2.1", "NaN", "inf"] {
+            assert!(Options::try_parse_from(["slofox", "--demo", "--demo-gaze", invalid]).is_err());
+        }
+        assert!(Options::try_parse_from(["slofox", "--demo-gaze", "0.5"]).is_err());
+    }
     #[test]
     fn cartoon_art_is_default_with_exclusive_classic_and_external_modes() {
         let defaults = Options::parse_from(["slofox"]);

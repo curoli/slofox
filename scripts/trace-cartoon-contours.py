@@ -17,6 +17,45 @@ ROOT = Path(__file__).resolve().parents[1] / "assets" / "avatars" / "cartoon"
 STEPS = 48  # Must match the live body mesh.
 
 
+# Manually matched visible skin boundaries (image-relative x at image-relative
+# y). These are semantic anchors, not a color-only segmentation: hair highlights
+# and beige shirt pixels must not be mistaken for skin. The neck and collar
+# guides continue below the chin where the earlier face-only warp failed.
+SKIN = {
+    ("jati", "left"): [(.11,.45,.47),(.13,.399,.487),(.16,.366,.524),(.20,.359,.558),(.25,.366,.637),(.28,.361,.634),(.30,.367,.619),(.32,.373,.587),(.34,.384,.585),(.36,.400,.584),(.38,.420,.584),(.395,.460,.585),(.40,.464,.586),(.42,.465,.591),(.44,.452,.600),(.46,.398,.627),(.48,.305,.720)],
+    ("jati", "front"): [(.11,.475,.489),(.13,.427,.529),(.16,.389,.563),(.20,.380,.600),(.25,.386,.664),(.28,.390,.651),(.30,.395,.623),(.32,.402,.616),(.34,.412,.608),(.36,.429,.593),(.38,.460,.590),(.395,.471,.589),(.40,.472,.589),(.42,.471,.592),(.44,.456,.600),(.46,.399,.628),(.48,.306,.720)],
+    ("jati", "right"): [(.11,.565,.585),(.13,.522,.613),(.16,.479,.637),(.20,.465,.651),(.25,.453,.660),(.28,.411,.665),(.30,.404,.664),(.32,.448,.660),(.34,.462,.651),(.36,.466,.640),(.38,.470,.627),(.395,.471,.596),(.40,.471,.590),(.42,.469,.591),(.44,.456,.598),(.46,.398,.627),(.48,.306,.720)],
+    ("oli", "left"): [(.071,.435,.485),(.09,.375,.517),(.11,.367,.532),(.13,.359,.539),(.16,.355,.542),(.20,.356,.551),(.25,.364,.616),(.28,.361,.609),(.30,.365,.580),(.34,.379,.576),(.36,.391,.574),(.38,.410,.573),(.40,.423,.570),(.42,.427,.570),(.44,.439,.570),(.46,.461,.577),(.48,.469,.591),(.50,.476,.609),(.52,.469,.618)],
+    ("oli", "front"): [(.071,.465,.512),(.09,.410,.565),(.11,.397,.575),(.13,.391,.582),(.16,.389,.587),(.20,.393,.597),(.25,.397,.637),(.28,.398,.628),(.30,.402,.608),(.34,.415,.597),(.36,.430,.589),(.38,.437,.587),(.40,.436,.584),(.42,.438,.581),(.44,.448,.580),(.46,.476,.584),(.48,.484,.591),(.50,.484,.601),(.52,.471,.610)],
+    ("oli", "right"): [(.071,.52,.56),(.09,.460,.59),(.11,.445,.607),(.13,.438,.617),(.16,.435,.623),(.20,.445,.633),(.25,.434,.644),(.28,.410,.650),(.30,.411,.648),(.34,.450,.639),(.36,.453,.627),(.38,.455,.619),(.40,.455,.605),(.42,.455,.603),(.44,.466,.602),(.46,.473,.606),(.48,.486,.611),(.50,.494,.621),(.52,.485,.632)],
+}
+
+
+def smoothstep(x):
+    x = float(np.clip(x, 0, 1))
+    return x*x*(3-2*x)
+
+
+def trace_skin(name, look, bounds, contour):
+    anchors = np.array(SKIN[name, look])
+    rows = []
+    for y, row in zip(np.linspace(bounds[1], bounds[3], STEPS+1), contour):
+        left, right = row[1:3]
+        width = right-left
+        neutral = np.array([left+.30*width,left+.70*width])
+        skin = np.array([np.interp(y,anchors[:,0],anchors[:,i]) for i in (1,2)])
+        # Outside the head and neckline, continue the original outer-contour
+        # map, smoothly returning to fixed relative columns.
+        gain = smoothstep((y-(anchors[0,0]-.05))/.05) * (1-smoothstep((y-anchors[-1,0])/.075))
+        skin = neutral + gain*(skin-neutral)
+        skin = np.clip(skin, left+.025*width, right-.025*width)
+        if skin[1]-skin[0] < .025*width:
+            middle = np.clip(skin.mean(),left+.05*width,right-.05*width)
+            skin = np.array([middle-.015*width,middle+.015*width])
+        rows.append([round(float(x),6) for x in skin])
+    return rows
+
+
 def trace(alpha, bounds):
     height, width = alpha.shape
     left, top, right, bottom = bounds
@@ -58,11 +97,13 @@ def main():
         for look, spec in views.items():
             with Image.open(ROOT / f"{name}-art-{look}-idle.png") as image:
                 spec["contour"] = trace(np.asarray(image.getchannel("A")), spec["bounds"])
+                spec["inner_contour"] = trace_skin(name, look, spec["bounds"], spec["contour"])
     # Keep each guide on one readable line (and the manifest within the
     # existing 32 KiB local-manifest budget).
     data = json.dumps(manifest, indent=2)
     data = re.sub(r"\[\s+([0-9.]+),\s+([0-9.]+),\s+([0-9.]+),\s+([0-9.]+)\s+\]",
                   r"[\1, \2, \3, \4]", data)
+    data = re.sub(r"\[\s+([0-9.]+),\s+([0-9.]+)\s+\]", r"[\1, \2]", data)
     path.write_text(data + "\n")
 
 

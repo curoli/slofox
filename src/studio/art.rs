@@ -168,8 +168,15 @@ struct ViewSpec {
     idle_patch: Rect,
     speech_patch: Rect,
     landmarks: [Vec2; LANDMARKS],
-    contour: Option<Vec<[f32; 4]>>,
+    contour: Option<ContourGuides>,
 }
+#[derive(Clone)]
+struct ContourGuides {
+    outer: Vec<[f32; 4]>,
+    inner: Option<Vec<[f32; 2]>>,
+}
+const SKIN_LEFT: usize = 15;
+const SKIN_RIGHT: usize = 33;
 fn default_landmarks(face: Rect, mouth: Rect) -> [Vec2; LANDMARKS] {
     [
         face.sample(0.5, 0.12),
@@ -324,8 +331,41 @@ impl ArtConfig {
                         }
                         contour.push(values);
                     }
-                    Some(contour)
+                    let inner = if let Some(value) = spec.get("inner_contour") {
+                        let rows = value.as_array()?;
+                        if rows.len() != GRID + 1 {
+                            return None;
+                        }
+                        let mut inner = Vec::with_capacity(GRID + 1);
+                        for (row, outer) in rows.iter().zip(&contour) {
+                            let row = row.as_array()?;
+                            if row.len() != 2 {
+                                return None;
+                            }
+                            let left = row[0].as_f64()? as f32;
+                            let right = row[1].as_f64()? as f32;
+                            if !left.is_finite()
+                                || !right.is_finite()
+                                || left < outer[1]
+                                || right > outer[2]
+                                || right <= left
+                            {
+                                return None;
+                            }
+                            inner.push([left, right]);
+                        }
+                        Some(inner)
+                    } else {
+                        None
+                    };
+                    Some(ContourGuides {
+                        outer: contour,
+                        inner,
+                    })
                 } else {
+                    if spec.get("inner_contour").is_some() {
+                        return None;
+                    }
                     None
                 };
                 views.push(ViewSpec {
@@ -344,6 +384,10 @@ impl ArtConfig {
             if views.iter().any(|v| v.contour.is_some())
                 && views.iter().any(|v| v.contour.is_none())
             {
+                return None;
+            }
+            let has_inner = |v: &ViewSpec| v.contour.as_ref().is_some_and(|c| c.inner.is_some());
+            if views.iter().any(has_inner) && !views.iter().all(has_inner) {
                 return None;
             }
             hosts.push(views);
@@ -401,11 +445,21 @@ fn fitted(view: &ViewSpec, uv: Vec2) -> Vec2 {
 }
 // Column 1 and GRID-1 are the observed left/right opaque silhouette.
 // The two outer strips retain the antialias fringe and any sub-row detail.
-fn contour_x(row: [f32; 4], column: usize) -> f32 {
-    match column {
-        0 => row[0],
-        GRID => row[3],
-        _ => row[1] + (row[2] - row[1]) * (column - 1) as f32 / (GRID - 2) as f32,
+fn contour_x(row: [f32; 4], inner: Option<[f32; 2]>, column: usize) -> f32 {
+    match (column, inner) {
+        (0, _) => row[0],
+        (GRID, _) => row[3],
+        (_, None) => row[1] + (row[2] - row[1]) * (column - 1) as f32 / (GRID - 2) as f32,
+        (_, Some(skin)) => {
+            let (a, b, start, end) = if column <= SKIN_LEFT {
+                (row[1], skin[0], 1, SKIN_LEFT)
+            } else if column <= SKIN_RIGHT {
+                (skin[0], skin[1], SKIN_LEFT, SKIN_RIGHT)
+            } else {
+                (skin[1], row[2], SKIN_RIGHT, GRID - 1)
+            };
+            a + (b - a) * (column - start) as f32 / (end - start) as f32
+        }
     }
 }
 fn mesh_grid(
@@ -415,7 +469,7 @@ fn mesh_grid(
     face: Option<(Rect, Rect)>,
     steps: usize,
     feather: bool,
-    contour: Option<&[[f32; 4]]>,
+    contour: Option<&ContourGuides>,
 ) -> (Mesh, Vec<DeformVertex>) {
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
@@ -432,7 +486,7 @@ fn mesh_grid(
             if let Some(rows) = contour {
                 // Body geometry and texture use identical source coordinates.
                 // Row heights are monotone; the mapped columns remain ordered.
-                u.x = contour_x(rows[y], x);
+                u.x = contour_x(rows.outer[y], rows.inner.as_ref().map(|inner| inner[y]), x);
                 uv = u;
             }
             let p = fit(u);
@@ -473,13 +527,37 @@ fn mesh_grid(
                     * smoothstep((face.right - u.x) / (face.width() * 0.10))
                     * smoothstep((u.y - face.top) / (face.height() * 0.10))
                     * smoothstep((face.bottom + 0.025 - u.y) / (face.height() * 0.10));
+                // The neck is not part of a moving face. In particular the
+                // fitted chin landmarks must not extrapolate into the neck.
+                let interior = if contour.is_some_and(|c| c.inner.is_some()) {
+                    interior * (1.0 - smoothstep((u.y - mouth.center().y) / 0.055))
+                } else {
+                    interior
+                };
+                // The internal guides are also geometric constraints. Do
+                // not allow MLS, jaw or blink to move the hair/skin or collar
+                // interface. Facial expression is confined to the skin band.
+                let skin_weight = if contour.is_some_and(|c| c.inner.is_some()) {
+                    if x > SKIN_LEFT && x < SKIN_RIGHT {
+                        smoothstep((x - SKIN_LEFT).min(SKIN_RIGHT - x) as f32 / 3.0)
+                    } else {
+                        0.0
+                    }
+                } else {
+                    1.0
+                };
                 let head = if contour.is_some() {
                     let edge_columns = x.min(steps - x).saturating_sub(1);
                     interior * smoothstep(edge_columns as f32 / 4.0)
                 } else {
                     interior
                 };
-                (xmask * ymask, eye_mask, eye_center_y - p.y, head)
+                (
+                    xmask * ymask * skin_weight,
+                    eye_mask * skin_weight,
+                    eye_center_y - p.y,
+                    head * skin_weight,
+                )
             } else {
                 (0.0, 0.0, 0.0, 0.0)
             };
@@ -550,7 +628,7 @@ pub(super) fn spawn_host(
                 Some((spec.face, spec.idle_patch)),
                 GRID,
                 false,
-                spec.contour.as_deref(),
+                spec.contour.as_ref(),
             );
             let center = fitted(spec, spec.idle_patch.center());
             ArtView {
@@ -572,7 +650,7 @@ pub(super) fn spawn_host(
         Some((spec.face, spec.idle_patch)),
         GRID,
         false,
-        spec.contour.as_deref(),
+        spec.contour.as_ref(),
     );
     let center = fitted(spec, spec.idle_patch.center());
     let (mouth, _) = mesh_grid(
@@ -680,7 +758,20 @@ fn sample_morphed(
     }
     let mapped = mls_point(target_rest, landmarks, &view.landmarks);
     let source = if mapped.is_finite() {
-        source_rest.lerp(mapped, vertex.head_weight)
+        let correction = mapped - source_rest;
+        let correction = if view
+            .spec
+            .contour
+            .as_ref()
+            .is_some_and(|c| c.inner.is_some())
+        {
+            let face_width = fitted(&view.spec, Vec2::new(view.spec.face.right, 0.0)).x
+                - fitted(&view.spec, Vec2::new(view.spec.face.left, 0.0)).x;
+            correction.clamp_length_max(face_width * 0.18)
+        } else {
+            correction
+        };
+        source_rest + correction * vertex.head_weight
     } else {
         source_rest
     };
@@ -694,9 +785,15 @@ fn update_blend(
     to: &Handle<Image>,
     blend: f32,
     opacity: f32,
+    prefer_from: Option<bool>,
 ) {
     if let Some(mut material) = materials.get_mut(handle) {
-        material.extension.params = Vec4::new(blend, opacity, 0.0, 0.0);
+        material.extension.params = Vec4::new(
+            blend,
+            opacity,
+            if prefer_from.is_some() { 1.0 } else { 0.0 },
+            if prefer_from == Some(true) { 1.0 } else { 0.0 },
+        );
         material.extension.from_image = from.clone();
         material.extension.to_image = to.clone();
     }
@@ -864,6 +961,13 @@ pub(crate) fn update(
         }
         rig.look_elapsed = (rig.look_elapsed + time.delta_secs()).min(2.0);
         rig.look = advance_look(rig.look_start, rig.look_target, rig.look_elapsed);
+        // Deterministic inspection of the same production morph, without
+        // routing audio or racing the synthetic conversation's turn timing.
+        if session.options.demo
+            && let Some(gaze) = session.options.demo_gaze
+        {
+            rig.look = gaze;
+        }
         let last = rig.views.len() - 1;
         let key = (rig.look * last as f32 * 0.5).clamp(0.0, last as f32);
         let lower = key.floor() as usize;
@@ -924,6 +1028,11 @@ pub(crate) fn update(
             &b.idle_image,
             blend,
             1.0,
+            a.spec
+                .contour
+                .as_ref()
+                .filter(|c| c.inner.is_some())
+                .map(|_| lower.abs_diff(last / 2) <= upper.abs_diff(last / 2)),
         );
         if let Some(mut mesh) = meshes.get_mut(&rig.mouth_mesh) {
             let mut positions = Vec::with_capacity(169);
@@ -967,6 +1076,7 @@ pub(crate) fn update(
             &b.mouth_image,
             blend,
             smoothstep(jaw / if index == 0 { 0.26 } else { 0.19 }),
+            None,
         );
     }
 }
@@ -980,6 +1090,20 @@ mod tests {
             assert_eq!(overlap, 1.0);
             assert_eq!(1.0 * (1.0 - blend) + 0.0 * blend, 1.0 - blend);
         }
+    }
+    #[test]
+    fn edge_aware_alpha_keeps_endpoints_and_opaque_overlap() {
+        let alpha = |a: f32, b: f32, blend: f32| {
+            let normal = a + (b - a) * blend;
+            normal + (a.min(b) - normal) * 0.95 * 4.0 * blend * (1.0 - blend)
+        };
+        assert_eq!(alpha(0.2, 0.9, 0.0), 0.2);
+        assert!((alpha(0.2, 0.9, 1.0) - 0.9).abs() < 0.000001);
+        for blend in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            assert_eq!(alpha(1.0, 1.0, blend), 1.0);
+        }
+        assert!(alpha(0.0, 1.0, 0.5) < 0.03);
+        assert!(alpha(1.0, 0.0, 0.5) < 0.03);
     }
     #[test]
     fn bundled_art_has_all_six_valid_views_and_twelve_images() {
@@ -1056,7 +1180,7 @@ mod tests {
         assert!(mls_point(point, &destination, &source).distance(expected) < 0.001);
     }
     #[test]
-    fn every_bundled_contour_vertex_interpolates_without_overshoot() {
+    fn outer_and_inner_contour_vertices_interpolate_without_overshoot() {
         let art = ArtConfig::bundled().unwrap();
         for views in &art.hosts {
             let vertices = |spec: &ViewSpec| {
@@ -1067,7 +1191,7 @@ mod tests {
                     Some((spec.face, spec.idle_patch)),
                     GRID,
                     false,
-                    spec.contour.as_deref(),
+                    spec.contour.as_ref(),
                 )
                 .1
             };
@@ -1086,15 +1210,30 @@ mod tests {
                             let x = v.rest[0] + (w.rest[0] - v.rest[0]) * t;
                             assert!(x >= previous - 0.000001, "folded contour row");
                             previous = x;
-                            if matches!(col, 0 | 1 | 47 | 48) {
+                            if matches!(col, 0 | 1 | SKIN_LEFT | SKIN_RIGHT | 47 | 48) {
                                 assert_eq!(v.head_weight, 0.0);
                                 assert_eq!(w.head_weight, 0.0);
+                                assert_eq!(v.jaw_weight, 0.0);
+                                assert_eq!(w.jaw_weight, 0.0);
+                                assert_eq!(v.eye_weight, 0.0);
+                                assert_eq!(w.eye_weight, 0.0);
                                 assert!(x >= v.rest[0].min(w.rest[0]) - 0.000001);
                                 assert!(x <= v.rest[0].max(w.rest[0]) + 0.000001);
                                 let point = Vec2::new(v.rest[0], v.rest[1]);
                                 let uv = unfit(a, point);
                                 assert!(
-                                    (uv.x - contour_x(a.contour.as_ref().unwrap()[row], col)).abs()
+                                    (uv.x
+                                        - contour_x(
+                                            a.contour.as_ref().unwrap().outer[row],
+                                            a.contour
+                                                .as_ref()
+                                                .unwrap()
+                                                .inner
+                                                .as_ref()
+                                                .map(|inner| inner[row]),
+                                            col
+                                        ))
+                                    .abs()
                                         < 0.000001
                                 );
                             }
@@ -1124,6 +1263,28 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("contour");
+        assert!(parse(&json).is_none());
+    }
+    #[test]
+    fn invalid_inner_guides_cannot_cross_the_outer_contour() {
+        let mut json: Value = serde_json::from_slice(BUNDLED_MANIFEST).unwrap();
+        let parse = |value: &Value| {
+            ArtConfig::parse(
+                &serde_json::to_vec(value).unwrap(),
+                BUNDLED_PREFIX,
+                |name| {
+                    let (_, bytes) = BUNDLED_PNGS.iter().find(|(file, _)| *file == name)?;
+                    png_header_dimensions(bytes)
+                },
+            )
+        };
+        json["hosts"]["oli"]["left"]["inner_contour"][20][0] = serde_json::json!(0.0);
+        assert!(parse(&json).is_none());
+        let mut json: Value = serde_json::from_slice(BUNDLED_MANIFEST).unwrap();
+        json["hosts"]["jati"]["right"]
+            .as_object_mut()
+            .unwrap()
+            .remove("inner_contour");
         assert!(parse(&json).is_none());
     }
     #[test]
