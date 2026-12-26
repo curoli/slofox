@@ -432,7 +432,16 @@ fn animate_hosts(
     for (host, mut transform) in &mut hosts {
         let speech = session.poses[host.index].jaw_open;
         let (rotation, height) = studio::host_motion(elapsed, host.index, speech);
-        transform.rotation = rotation;
+        // The illustration is a single seated body: keep its anchor and
+        // posture steady rather than rocking the entire drawing in space.
+        // Head turns, jaw motion and blinking remain independent.
+        transform.rotation = if session.options.cartoon_art
+            && session.art_status == studio::cartoon::Status::Ready
+        {
+            Quat::IDENTITY
+        } else {
+            rotation
+        };
         transform.translation.y = height;
     }
 }

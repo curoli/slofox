@@ -193,7 +193,7 @@ pub fn host_motion(elapsed: f32, index: usize, speech: f32) -> (Quat, f32) {
             0.025 * (phase * 0.37).sin(),
             0.012 * (phase * 0.53).sin(),
         ),
-        DESK_SURFACE_Y - body::NAVEL_Y * host_scale(index).y + 0.006 * (phase * 1.7).sin(),
+        DESK_SURFACE_Y - body::NAVEL_Y * host_scale(index).y,
     )
 }
 
@@ -1131,6 +1131,19 @@ pub fn setup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_height_stays_at_seated_rest_through_idle_and_speech() {
+        for index in 0..2 {
+            let resting_height = host_rest(index).translation.y;
+            for step in 0..120 {
+                for speech in [0.0, 0.5, 1.0] {
+                    let (_, height) = host_motion(step as f32 * 0.125, index, speech);
+                    assert_eq!(height, resting_height);
+                }
+            }
+        }
+    }
 
     fn test_rig(
         index: usize,

@@ -4,7 +4,7 @@ A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
 Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
 OBS records the app window and the two audio channels.
 
-![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-26-drawn-gaze.png)
+![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-26-new-logo.png)
 
 ## Cartoon avatars (default bundled artwork and optional local 3D models)
 
@@ -40,9 +40,9 @@ The experimental GLB files and original reference photographs are not included.
 
 ### Artwork-based 2.5D default
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-drawn-gaze.png)
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-new-logo.png)
 
-![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-drawn-gaze.png)
+![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-new-logo.png)
 
 The default artwork mode retains the 3D studio and audio pipeline, but uses
 bundled illustrated characters instead of the procedural bodies. For optional
@@ -112,9 +112,10 @@ Close the menu before recording, as usual.
 
 ## Prototype
 
-The framed host logo in the studio uses a PNG exported from the same SVG as
-the README logo. To regenerate the studio texture, run
-`inkscape assets/studio/slofox-logo.svg --export-width=960 --export-background='#26221e' --export-background-opacity=1 --export-filename=assets/studio/slofox-logo.png`.
+The framed host logo uses the same illustrated portraits as the default avatars.
+The self-contained SVG is shared with the README and the Five Rays project page;
+the studio uses its PNG export. Regenerate both from the bundled frontal
+artwork with `python3 scripts/build-host-logo.py` (requires Inkscape).
 
 - Physical studio signs show "AI Talks with Jati & Oli", the configurable subtitle
   "An AI and a human talk about AI and humans", a glowing red "On Air" sign,
@@ -247,7 +248,7 @@ For a close comparison without audio capture:
 cargo run --locked -- --demo --clean --portrait-preview
 ```
 
-![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-26-drawn-gaze.png)
+![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-26-new-logo.png)
 
 Set the wall subtitle and calendar date with startup options, for example:
 
