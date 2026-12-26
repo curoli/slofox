@@ -17,6 +17,12 @@ const MAX_MODEL_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TEXTURES: usize = 8;
 const MAX_TEXTURE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_ACCESSORS: usize = 256;
+const MAX_ACCESSOR_COUNT: u64 = 500_000;
+const MAX_ACCESSOR_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_GEOMETRY_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_NODES: usize = 128;
+const MAX_PRIMITIVES: usize = 64;
 const LOCAL_PREFIX: &str = "embedded://slofox/local-cartoon/";
 
 // Snapshot only bounded regular files before handing anything to Bevy's loader.
@@ -171,7 +177,9 @@ fn validate_glb(bytes: &[u8]) -> Result<(), &'static str> {
             return Err("external or data URI resources are not supported");
         }
     }
+    validate_buffer_extents(&json, bytes, 20 + size)?;
     validate_texture_budget(&json, bytes, 20 + size)?;
+    validate_geometry_budget(&json)?;
     if json["cameras"].as_array().is_some_and(|a| !a.is_empty())
         || json["extensionsUsed"]
             .as_array()
@@ -196,6 +204,253 @@ fn validate_glb(bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn optional_array<'a>(json: &'a Value, key: &str) -> Result<&'a [Value], &'static str> {
+    match json.get(key) {
+        None => Ok(&[]),
+        Some(value) => value
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or("invalid model array"),
+    }
+}
+fn index_of(value: &Value, len: usize) -> Result<usize, &'static str> {
+    value
+        .as_u64()
+        .and_then(|i| usize::try_from(i).ok())
+        .filter(|i| *i < len)
+        .ok_or("invalid model index")
+}
+
+// The prototype supports rigid, dense, triangle-mesh heads, not arbitrary
+// glTF scenes. Bound logical decoded data independently of compressed bytes.
+fn validate_geometry_budget(json: &Value) -> Result<(), &'static str> {
+    for key in ["skins", "animations"] {
+        if !optional_array(json, key)?.is_empty() {
+            return Err("only rigid head models are supported");
+        }
+    }
+    for key in ["extensionsUsed", "extensionsRequired"] {
+        if optional_array(json, key)?
+            .iter()
+            .any(|e| e != "KHR_materials_specular")
+        {
+            return Err("unsupported model extension");
+        }
+    }
+    let accessors = optional_array(json, "accessors")?;
+    if accessors.len() > MAX_ACCESSORS {
+        return Err("too many accessors");
+    }
+    let views = optional_array(json, "bufferViews")?;
+    if views.len() > MAX_ACCESSORS {
+        return Err("too many buffer views");
+    }
+    let mut counts = Vec::new();
+    let mut decoded = 0u64;
+    for a in accessors {
+        // Sparse/implicit accessors can expand tiny inputs into huge streams,
+        // and are not needed by the supplied rigid-pivot format.
+        if a.get("sparse").is_some() {
+            return Err("sparse accessors are not supported");
+        }
+        let count = a["count"]
+            .as_u64()
+            .filter(|n| *n > 0 && *n <= MAX_ACCESSOR_COUNT)
+            .ok_or("oversized or invalid accessor count")?;
+        let components = match a["type"].as_str() {
+            Some("SCALAR") => 1,
+            Some("VEC2") => 2,
+            Some("VEC3") => 3,
+            Some("VEC4") => 4,
+            _ => return Err("unsupported accessor shape"),
+        };
+        let component_bytes = match a["componentType"].as_u64() {
+            Some(5120 | 5121) => 1,
+            Some(5122 | 5123) => 2,
+            Some(5125 | 5126) => 4,
+            _ => return Err("unsupported accessor component type"),
+        };
+        let view = &views[index_of(&a["bufferView"], views.len())?];
+        let element = component_bytes * components;
+        let stride = view
+            .get("byteStride")
+            .map_or(Some(element), Value::as_u64)
+            .filter(|n| *n >= element && *n <= 252)
+            .ok_or("invalid accessor stride")?;
+        let offset = a
+            .get("byteOffset")
+            .map_or(Some(0), Value::as_u64)
+            .ok_or("invalid accessor offset")?;
+        let extent = offset
+            .checked_add((count - 1) * stride)
+            .and_then(|n| n.checked_add(element))
+            .ok_or("invalid accessor extent")?;
+        if view["buffer"].as_u64() != Some(0)
+            || view["byteLength"].as_u64().is_none_or(|n| extent > n)
+        {
+            return Err("accessor exceeds its buffer view");
+        }
+        // Integer attributes can expand into f32 vectors in the loader.
+        decoded += count * components * 4;
+        if decoded > MAX_ACCESSOR_BYTES {
+            return Err("decoded accessor budget exceeded");
+        }
+        counts.push(count);
+    }
+    let meshes = optional_array(json, "meshes")?;
+    if meshes.len() > MAX_PRIMITIVES {
+        return Err("too many meshes");
+    }
+    let mut mesh_costs = Vec::new();
+    let mut primitives = 0;
+    let mut geometry = 0u64;
+    for mesh in meshes {
+        let mut mesh_cost = 0u64;
+        for p in optional_array(mesh, "primitives")? {
+            primitives += 1;
+            if primitives > MAX_PRIMITIVES {
+                return Err("too many mesh primitives");
+            }
+            if !optional_array(p, "targets")?.is_empty()
+                || p.get("mode").is_some_and(|m| m.as_u64() != Some(4))
+            {
+                return Err("only non-morphed triangle meshes are supported");
+            }
+            let attrs = p["attributes"].as_object().ok_or("missing attributes")?;
+            if attrs.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "POSITION" | "NORMAL" | "TANGENT" | "TEXCOORD_0" | "TEXCOORD_1" | "COLOR_0"
+                )
+            }) {
+                return Err("unsupported vertex attribute");
+            }
+            let vertices = counts[index_of(&p["attributes"]["POSITION"], counts.len())?];
+            for i in attrs.values() {
+                if counts[index_of(i, counts.len())?] != vertices {
+                    return Err("inconsistent vertex attribute count");
+                }
+            }
+            let indices = p
+                .get("indices")
+                .map(|i| index_of(i, counts.len()).map(|i| counts[i]))
+                .transpose()?
+                .unwrap_or(vertices);
+            // Flat-normal/tangent generation may duplicate shared vertices.
+            // Charge a conservative 96 bytes per expanded vertex plus indices.
+            mesh_cost += vertices.max(indices) * 96 + indices * 4;
+            if mesh_cost > MAX_GEOMETRY_BYTES {
+                return Err("expanded mesh budget exceeded");
+            }
+        }
+        geometry += mesh_cost;
+        if geometry > MAX_GEOMETRY_BYTES {
+            return Err("decoded mesh budget exceeded");
+        }
+        mesh_costs.push(mesh_cost);
+    }
+    let nodes = optional_array(json, "nodes")?;
+    if nodes.len() > MAX_NODES {
+        return Err("too many scene nodes");
+    }
+    let mut parents = vec![0u8; nodes.len()];
+    let mut edges = vec![Vec::new(); nodes.len()];
+    let mut instance_cost = 0u64;
+    for (i, node) in nodes.iter().enumerate() {
+        if node.get("skin").is_some() {
+            return Err("skinned models are not supported");
+        }
+        if let Some(mesh) = node.get("mesh") {
+            instance_cost += mesh_costs[index_of(mesh, mesh_costs.len())?];
+            if instance_cost > MAX_GEOMETRY_BYTES {
+                return Err("instanced mesh budget exceeded");
+            }
+        }
+        for child in optional_array(node, "children")? {
+            let child = index_of(child, nodes.len())?;
+            if parents[child] != 0 {
+                return Err("scene hierarchy must be a tree");
+            }
+            parents[child] = 1;
+            edges[i].push(child);
+        }
+    }
+    // Reject cycles and duplicate scene roots before scene instantiation.
+    let mut pending = parents
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| (*p == 0).then_some(i))
+        .collect::<Vec<_>>();
+    let mut seen = 0usize;
+    while let Some(node) = pending.pop() {
+        seen += 1;
+        pending.extend(edges[node].iter().copied());
+    }
+    if seen != nodes.len() {
+        return Err("cyclic scene hierarchy");
+    }
+    let mut roots = vec![false; nodes.len()];
+    for scene in optional_array(json, "scenes")? {
+        for root in optional_array(scene, "nodes")? {
+            let root = index_of(root, nodes.len())?;
+            if parents[root] != 0 || roots[root] {
+                return Err("invalid or duplicate scene root");
+            }
+            roots[root] = true;
+        }
+    }
+    Ok(())
+}
+
+fn bin_chunk(bytes: &[u8], header: usize) -> Result<&[u8], &'static str> {
+    let length = u32_at(bytes, header).ok_or("missing binary chunk")? as usize;
+    if bytes.get(header + 4..header + 8) != Some(b"BIN\0") {
+        return Err("missing binary chunk");
+    }
+    let start = header + 8;
+    let end = start
+        .checked_add(length)
+        .ok_or("invalid binary chunk length")?;
+    bytes.get(start..end).ok_or("truncated binary chunk")
+}
+fn validate_buffer_extents(
+    json: &Value,
+    bytes: &[u8],
+    bin_header: usize,
+) -> Result<(), &'static str> {
+    let buffers = optional_array(json, "buffers")?;
+    let views = optional_array(json, "bufferViews")?;
+    if buffers.is_empty() && views.is_empty() {
+        return Ok(());
+    }
+    if buffers.len() != 1 {
+        return Err("expected one embedded binary buffer");
+    }
+    let bin = bin_chunk(bytes, bin_header)?;
+    let declared = buffers[0]["byteLength"]
+        .as_u64()
+        .ok_or("missing buffer length")?;
+    if declared > bin.len() as u64 || bin.len() as u64 - declared > 3 {
+        return Err("binary buffer length mismatch");
+    }
+    for view in views {
+        if view["buffer"].as_u64() != Some(0) {
+            return Err("invalid buffer view");
+        }
+        let start = view
+            .get("byteOffset")
+            .map_or(Some(0), Value::as_u64)
+            .ok_or("invalid buffer view offset")?;
+        let len = view["byteLength"]
+            .as_u64()
+            .ok_or("missing buffer view length")?;
+        if start.checked_add(len).is_none_or(|end| end > declared) {
+            return Err("buffer view exceeds binary data");
+        }
+    }
+    Ok(())
+}
+
 fn validate_texture_budget(
     json: &Value,
     bytes: &[u8],
@@ -211,13 +466,7 @@ fn validate_texture_budget(
     if images.is_empty() {
         return Ok(());
     }
-    let length = u32_at(bytes, bin_header).ok_or("missing binary chunk")? as usize;
-    if bytes.get(bin_header + 4..bin_header + 8) != Some(b"BIN\0") {
-        return Err("missing binary chunk");
-    }
-    let bin = bytes
-        .get(bin_header + 8..bin_header + 8 + length)
-        .ok_or("truncated binary chunk")?;
+    let bin = bin_chunk(bytes, bin_header)?;
     let views = json["bufferViews"]
         .as_array()
         .ok_or("missing buffer views")?;
@@ -592,6 +841,45 @@ mod tests {
         let mut invalid = textured_glb(&[(1, 1)], 8);
         invalid.pop();
         assert!(validate_glb(&invalid).is_err());
+    }
+    #[test]
+    fn binary_buffer_views_must_fit_the_actual_chunk() {
+        let mut bin = 4u32.to_le_bytes().to_vec();
+        bin.extend(b"BIN\0");
+        bin.extend([1, 2, 3, 4]);
+        let mut metadata = serde_json::json!({"buffers":[{"byteLength":4}],"bufferViews":[{"buffer":0,"byteOffset":1,"byteLength":3}]});
+        assert!(validate_buffer_extents(&metadata, &bin, 0).is_ok());
+        metadata["bufferViews"][0]["byteLength"] = serde_json::json!(4);
+        assert!(validate_buffer_extents(&metadata, &bin, 0).is_err());
+        metadata["buffers"][0]["byteLength"] = serde_json::json!(5);
+        assert!(validate_buffer_extents(&metadata, &bin, 0).is_err());
+    }
+    #[test]
+    fn geometry_budget_rejects_sparse_oversized_repeated_and_cyclic_models() {
+        let base = serde_json::json!({"bufferViews":[{"buffer":0,"byteLength":6_000_000}],"accessors":[{"bufferView":0,"type":"VEC3","componentType":5126,"count":500_000}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]});
+        assert!(validate_geometry_budget(&base).is_ok());
+        let mut bad = base.clone();
+        bad["accessors"][0]["count"] = serde_json::json!(500_001);
+        assert!(validate_geometry_budget(&bad).is_err());
+        let mut bad = base.clone();
+        bad["accessors"][0]["sparse"] = serde_json::json!({"count":1});
+        assert!(validate_geometry_budget(&bad).is_err());
+        let mut bad = base.clone();
+        bad["accessors"][0]["byteOffset"] = serde_json::json!(1);
+        assert!(validate_geometry_budget(&bad).is_err());
+        let mut bad = base.clone();
+        bad["meshes"][0]["primitives"] =
+            serde_json::json!(vec![base["meshes"][0]["primitives"][0].clone(); 3]);
+        assert!(validate_geometry_budget(&bad).is_err());
+        let mut bad = base.clone();
+        bad["nodes"] = serde_json::json!([{"mesh":0},{"mesh":0},{"mesh":0}]);
+        assert!(validate_geometry_budget(&bad).is_err());
+        let mut bad = base.clone();
+        bad["nodes"] = serde_json::json!([{"children":[1]},{"children":[0]}]);
+        assert!(validate_geometry_budget(&bad).is_err());
+        let mut bad = base;
+        bad["nodes"] = serde_json::json!([{"children":[2]},{"children":[2]},{}]);
+        assert!(validate_geometry_budget(&bad).is_err());
     }
     #[test]
     fn bounded_assets_reject_oversized_files_and_non_regular_entries() {

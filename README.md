@@ -16,7 +16,11 @@ bundled: put your own compatible `jati.glb` and `oli.glb` in
 or pass `--cartoon-model-dir DIRECTORY`. The loader accepts self-contained glTF
 2 binary scenes with no linked resources, cameras or lights, at most 48 MiB per
 file, at most eight embedded PNG textures and a cumulative decoded texture
-budget of 128 MiB per model. Custom files must be regular files; validated
+budget of 128 MiB per model. Rigid head models must use dense bounded
+accessors and triangle meshes; sparse accessors, morph targets, skins,
+animations and unsupported extensions are rejected. The loader caps mesh
+expansion, instancing, primitive count and the node hierarchy. Custom files
+must be regular files; validated
 bytes are snapshotted for loading, so later disk changes cannot alter them. Each requires uniquely named `EyeLeft`, `EyeRight`, `UpperLip`, `LowerLip`,
 `MouthInterior`, and `Teeth` animation pivots; optional `HairSwing` moves subtly.
 Both must load successfully before **F2 → Cartoon 3D model (prototype)** can
