@@ -15,8 +15,10 @@ bundled: put your own compatible `jati.glb` and `oli.glb` in
 `$XDG_DATA_HOME/slofox/cartoon-models/` (default `~/.local/share/slofox/cartoon-models/`),
 or pass `--cartoon-model-dir DIRECTORY`. The loader accepts self-contained glTF
 2 binary scenes with no linked resources, cameras or lights, at most 48 MiB per
-file, at most eight embedded PNG textures and a cumulative decoded texture
-budget of 128 MiB per model. Rigid head models must use dense bounded
+file, at most eight embedded PNG images, eight texture instances (including
+repeated references to the same image), eight samplers, and a cumulative
+decoded texture-instance budget of 128 MiB per model. The JSON metadata is
+bounded to 256 KiB and at most 32 used materials. Rigid head models must use dense bounded
 accessors and triangle meshes; sparse accessors, morph targets, skins,
 animations and unsupported extensions are rejected. The loader caps mesh
 expansion, instancing, primitive count and the node hierarchy. Custom files

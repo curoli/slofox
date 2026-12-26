@@ -14,8 +14,10 @@ use serde_json::Value;
 use crate::Session;
 
 const MAX_MODEL_BYTES: u64 = 48 * 1024 * 1024;
-const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+const MAX_JSON_BYTES: usize = 256 * 1024;
 const MAX_TEXTURES: usize = 8;
+const MAX_MATERIALS: usize = 32;
+const MAX_SAMPLERS: usize = 8;
 const MAX_TEXTURE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ACCESSORS: usize = 256;
 const MAX_ACCESSOR_COUNT: u64 = 500_000;
@@ -180,6 +182,7 @@ fn validate_glb(bytes: &[u8]) -> Result<(), &'static str> {
     validate_buffer_extents(&json, bytes, 20 + size)?;
     validate_texture_budget(&json, bytes, 20 + size)?;
     validate_geometry_budget(&json)?;
+    validate_material_budget(&json)?;
     if json["cameras"].as_array().is_some_and(|a| !a.is_empty())
         || json["extensionsUsed"]
             .as_array()
@@ -402,6 +405,25 @@ fn validate_geometry_budget(json: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn validate_material_budget(json: &Value) -> Result<(), &'static str> {
+    let materials = optional_array(json, "materials")?;
+    if materials.len() > MAX_MATERIALS {
+        return Err("too many materials");
+    }
+    let mut used = vec![false; materials.len()];
+    for mesh in optional_array(json, "meshes")? {
+        for primitive in optional_array(mesh, "primitives")? {
+            if let Some(material) = primitive.get("material") {
+                used[index_of(material, materials.len())?] = true;
+            }
+        }
+    }
+    if used.iter().any(|used| !used) {
+        return Err("unused materials are not supported");
+    }
+    Ok(())
+}
+
 fn bin_chunk(bytes: &[u8], header: usize) -> Result<&[u8], &'static str> {
     let length = u32_at(bytes, header).ok_or("missing binary chunk")? as usize;
     if bytes.get(header + 4..header + 8) != Some(b"BIN\0") {
@@ -456,21 +478,25 @@ fn validate_texture_budget(
     bytes: &[u8],
     bin_header: usize,
 ) -> Result<(), &'static str> {
-    let Some(images) = json.get("images") else {
-        return Ok(());
-    };
-    let images = images.as_array().ok_or("invalid image array")?;
-    if images.len() > MAX_TEXTURES {
-        return Err("too many embedded textures");
+    let images = optional_array(json, "images")?;
+    let textures = optional_array(json, "textures")?;
+    let samplers = optional_array(json, "samplers")?;
+    if images.len() > MAX_TEXTURES || textures.len() > MAX_TEXTURES || samplers.len() > MAX_SAMPLERS
+    {
+        return Err("too many embedded images, texture instances or samplers");
     }
     if images.is_empty() {
-        return Ok(());
+        return if textures.is_empty() {
+            Ok(())
+        } else {
+            Err("textures require source images")
+        };
     }
     let bin = bin_chunk(bytes, bin_header)?;
     let views = json["bufferViews"]
         .as_array()
         .ok_or("missing buffer views")?;
-    let mut decoded = 0u64;
+    let mut image_bytes_decoded = Vec::new();
     for image in images {
         if image["mimeType"] != "image/png" {
             return Err("only embedded PNG textures are supported");
@@ -496,10 +522,25 @@ fn validate_texture_budget(
         let image_bytes = bin.get(offset..end).ok_or("truncated image")?;
         let (w, h) = super::art::png_header_dimensions(image_bytes)
             .ok_or("invalid or oversized PNG texture")?;
-        decoded += u64::from(w) * u64::from(h) * 4;
-        if decoded > MAX_TEXTURE_BYTES {
-            return Err("decoded texture budget exceeded");
+        image_bytes_decoded.push(u64::from(w) * u64::from(h) * 4);
+    }
+    // Bevy decodes each glTF texture separately, including aliases of the
+    // same source image (e.g. distinct samplers). Charge each instance.
+    let mut used = vec![false; images.len()];
+    let mut decoded = 0u64;
+    for texture in textures {
+        let source = index_of(&texture["source"], images.len())?;
+        if let Some(sampler) = texture.get("sampler") {
+            index_of(sampler, samplers.len())?;
         }
+        used[source] = true;
+        decoded += image_bytes_decoded[source];
+        if decoded > MAX_TEXTURE_BYTES {
+            return Err("decoded texture instance budget exceeded");
+        }
+    }
+    if used.iter().any(|used| !used) {
+        return Err("unused source images are not supported");
     }
     Ok(())
 }
@@ -820,8 +861,11 @@ mod tests {
             images.push(serde_json::json!({"mimeType":"image/png","bufferView":i}));
         }
         let nodes = RIG_NAMES.map(|name| serde_json::json!({"name":name}));
+        let textures = (0..images.len())
+            .map(|i| serde_json::json!({"source":i}))
+            .collect::<Vec<_>>();
         let mut bytes = mock_glb(
-            serde_json::json!({"scenes":[{}],"nodes":nodes,"images":images,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]}),
+            serde_json::json!({"scenes":[{}],"nodes":nodes,"images":images,"textures":textures,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]}),
         );
         bytes.extend((bin.len() as u32).to_le_bytes());
         bytes.extend(b"BIN\0");
@@ -841,6 +885,26 @@ mod tests {
         let mut invalid = textured_glb(&[(1, 1)], 8);
         invalid.pop();
         assert!(validate_glb(&invalid).is_err());
+    }
+    #[test]
+    fn aliased_texture_instances_and_materials_are_bounded() {
+        let bytes = textured_glb(&[(4096, 4096)], 8);
+        let size = u32_at(&bytes, 12).unwrap() as usize;
+        let mut metadata: Value = serde_json::from_slice(&bytes[20..20 + size]).unwrap();
+        assert!(validate_texture_budget(&metadata, &bytes, 20 + size).is_ok());
+        metadata["textures"] = serde_json::json!([{"source":0},{"source":0}]);
+        assert!(validate_texture_budget(&metadata, &bytes, 20 + size).is_ok());
+        metadata["textures"] = serde_json::json!([{"source":0},{"source":0},{"source":0}]);
+        assert!(validate_texture_budget(&metadata, &bytes, 20 + size).is_err());
+        metadata["textures"] = serde_json::json!(vec![serde_json::json!({"source":0}); 9]);
+        assert!(validate_texture_budget(&metadata, &bytes, 20 + size).is_err());
+        let mut material =
+            serde_json::json!({"materials":[{}],"meshes":[{"primitives":[{"material":0}]}]});
+        assert!(validate_material_budget(&material).is_ok());
+        material["materials"] = serde_json::json!([{}, {}]);
+        assert!(validate_material_budget(&material).is_err());
+        material["materials"] = serde_json::json!(vec![serde_json::json!({}); MAX_MATERIALS + 1]);
+        assert!(validate_material_budget(&material).is_err());
     }
     #[test]
     fn binary_buffer_views_must_fit_the_actual_chunk() {
