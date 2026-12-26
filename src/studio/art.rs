@@ -20,7 +20,7 @@ const LANDMARKS: usize = 10;
 // These generated character illustrations are released with Slofox under
 // MIT OR Apache-2.0. No source photographs or private GLB files are included.
 const BUNDLED_MANIFEST: &[u8] = include_bytes!("../../assets/avatars/cartoon/art.json");
-const BUNDLED_PNGS: [(&str, &[u8]); 20] = [
+const BUNDLED_PNGS: [(&str, &[u8]); 12] = [
     (
         "jati-art-left-idle.png",
         include_bytes!("../../assets/avatars/cartoon/jati-art-left-idle.png"),
@@ -68,38 +68,6 @@ const BUNDLED_PNGS: [(&str, &[u8]); 20] = [
     (
         "oli-art-right-speech.png",
         include_bytes!("../../assets/avatars/cartoon/oli-art-right-speech.png"),
-    ),
-    (
-        "jati-art-mid-left-idle.png",
-        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-left-idle.png"),
-    ),
-    (
-        "jati-art-mid-left-speech.png",
-        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-left-speech.png"),
-    ),
-    (
-        "jati-art-mid-right-idle.png",
-        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-right-idle.png"),
-    ),
-    (
-        "jati-art-mid-right-speech.png",
-        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-right-speech.png"),
-    ),
-    (
-        "oli-art-mid-left-idle.png",
-        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-left-idle.png"),
-    ),
-    (
-        "oli-art-mid-left-speech.png",
-        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-left-speech.png"),
-    ),
-    (
-        "oli-art-mid-right-idle.png",
-        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-idle.png"),
-    ),
-    (
-        "oli-art-mid-right-speech.png",
-        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-speech.png"),
     ),
 ];
 const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
@@ -200,6 +168,7 @@ struct ViewSpec {
     idle_patch: Rect,
     speech_patch: Rect,
     landmarks: [Vec2; LANDMARKS],
+    contour: Option<Vec<[f32; 4]>>,
 }
 fn default_landmarks(face: Rect, mouth: Rect) -> [Vec2; LANDMARKS] {
     [
@@ -328,6 +297,37 @@ impl ArtConfig {
                         *dst = Vec2::new(x, y);
                     }
                 }
+                let contour = if let Some(value) = spec.get("contour") {
+                    let rows = value.as_array()?;
+                    if rows.len() != GRID + 1 {
+                        return None;
+                    }
+                    let mut contour = Vec::with_capacity(GRID + 1);
+                    for row in rows {
+                        let row = row.as_array()?;
+                        if row.len() != 4 {
+                            return None;
+                        }
+                        let mut values = [0.0; 4];
+                        for (dst, v) in values.iter_mut().zip(row) {
+                            *dst = v.as_f64()? as f32;
+                        }
+                        if values
+                            .iter()
+                            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+                            || values[0] < bounds.left - 0.00001
+                            || values[3] > bounds.right + 0.00001
+                            || values.windows(2).any(|p| p[0] > p[1])
+                            || values[2] - values[1] < 0.0001
+                        {
+                            return None;
+                        }
+                        contour.push(values);
+                    }
+                    Some(contour)
+                } else {
+                    None
+                };
                 views.push(ViewSpec {
                     idle: format!("{prefix}{idle}"),
                     speech: format!("{prefix}{speech}"),
@@ -338,7 +338,13 @@ impl ArtConfig {
                     idle_patch,
                     speech_patch,
                     landmarks,
+                    contour,
                 });
+            }
+            if views.iter().any(|v| v.contour.is_some())
+                && views.iter().any(|v| v.contour.is_none())
+            {
+                return None;
             }
             hosts.push(views);
         }
@@ -393,6 +399,15 @@ fn fitted(view: &ViewSpec, uv: Vec2) -> Vec2 {
         0.020 + (view.bounds.bottom - uv.y) * height,
     )
 }
+// Column 1 and GRID-1 are the observed left/right opaque silhouette.
+// The two outer strips retain the antialias fringe and any sub-row detail.
+fn contour_x(row: [f32; 4], column: usize) -> f32 {
+    match column {
+        0 => row[0],
+        GRID => row[3],
+        _ => row[1] + (row[2] - row[1]) * (column - 1) as f32 / (GRID - 2) as f32,
+    }
+}
 fn mesh_grid(
     region: Rect,
     uv_rect: Rect,
@@ -400,6 +415,7 @@ fn mesh_grid(
     face: Option<(Rect, Rect)>,
     steps: usize,
     feather: bool,
+    contour: Option<&[[f32; 4]]>,
 ) -> (Mesh, Vec<DeformVertex>) {
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
@@ -411,9 +427,15 @@ fn mesh_grid(
         for x in 0..=steps {
             let tx = x as f32 / steps as f32;
             let ty = y as f32 / steps as f32;
-            let u = region.sample(tx, ty);
+            let mut u = region.sample(tx, ty);
+            let mut uv = uv_rect.sample(tx, ty);
+            if let Some(rows) = contour {
+                // Body geometry and texture use identical source coordinates.
+                // Row heights are monotone; the mapped columns remain ordered.
+                u.x = contour_x(rows[y], x);
+                uv = u;
+            }
             let p = fit(u);
-            let uv = uv_rect.sample(tx, ty);
             positions.push([p.x, p.y, 0.0]);
             uvs.push(uv.to_array());
             normals.push([0.0, 0.0, 1.0]);
@@ -444,7 +466,19 @@ fn mesh_grid(
                                 / (face.width() * 0.14),
                         ));
                 let eye_center_y = fit(Vec2::new(u.x, ey)).y;
-                let head = 1.0 - smoothstep((u.y - (face.bottom - 0.01)) / 0.16);
+                // The affine facial correction is local to the interior of
+                // the face. In particular it must never move silhouette
+                // vertices, or any of the antialias/transparent border.
+                let interior = smoothstep((u.x - face.left) / (face.width() * 0.10))
+                    * smoothstep((face.right - u.x) / (face.width() * 0.10))
+                    * smoothstep((u.y - face.top) / (face.height() * 0.10))
+                    * smoothstep((face.bottom + 0.025 - u.y) / (face.height() * 0.10));
+                let head = if contour.is_some() {
+                    let edge_columns = x.min(steps - x).saturating_sub(1);
+                    interior * smoothstep(edge_columns as f32 / 4.0)
+                } else {
+                    interior
+                };
                 (xmask * ymask, eye_mask, eye_center_y - p.y, head)
             } else {
                 (0.0, 0.0, 0.0, 0.0)
@@ -516,6 +550,7 @@ pub(super) fn spawn_host(
                 Some((spec.face, spec.idle_patch)),
                 GRID,
                 false,
+                spec.contour.as_deref(),
             );
             let center = fitted(spec, spec.idle_patch.center());
             ArtView {
@@ -537,6 +572,7 @@ pub(super) fn spawn_host(
         Some((spec.face, spec.idle_patch)),
         GRID,
         false,
+        spec.contour.as_deref(),
     );
     let center = fitted(spec, spec.idle_patch.center());
     let (mouth, _) = mesh_grid(
@@ -546,6 +582,7 @@ pub(super) fn spawn_host(
         None,
         12,
         true,
+        None,
     );
     let body_mesh = meshes.add(body);
     let mouth_mesh = meshes.add(mouth);
@@ -638,6 +675,9 @@ fn sample_morphed(
     landmarks: &[Vec2; LANDMARKS],
     vertex: DeformVertex,
 ) -> Vec2 {
+    if vertex.head_weight <= 0.00001 {
+        return unfit(&view.spec, source_rest);
+    }
     let mapped = mls_point(target_rest, landmarks, &view.landmarks);
     let source = if mapped.is_finite() {
         source_rest.lerp(mapped, vertex.head_weight)
@@ -942,10 +982,10 @@ mod tests {
         }
     }
     #[test]
-    fn bundled_art_has_all_ten_valid_views_and_twenty_images() {
+    fn bundled_art_has_all_six_valid_views_and_twelve_images() {
         let art = ArtConfig::bundled().expect("bundled illustrations must be valid");
         for host in &art.hosts {
-            assert_eq!(host.len(), 5);
+            assert_eq!(host.len(), 3);
             for view in host {
                 assert!(view.idle.starts_with(BUNDLED_PREFIX));
                 assert!(view.speech.starts_with(BUNDLED_PREFIX));
@@ -1016,6 +1056,77 @@ mod tests {
         assert!(mls_point(point, &destination, &source).distance(expected) < 0.001);
     }
     #[test]
+    fn every_bundled_contour_vertex_interpolates_without_overshoot() {
+        let art = ArtConfig::bundled().unwrap();
+        for views in &art.hosts {
+            let vertices = |spec: &ViewSpec| {
+                mesh_grid(
+                    spec.bounds,
+                    spec.bounds,
+                    |uv| fitted(spec, uv),
+                    Some((spec.face, spec.idle_patch)),
+                    GRID,
+                    false,
+                    spec.contour.as_deref(),
+                )
+                .1
+            };
+            for pair in views.windows(2) {
+                let a = &pair[0];
+                let b = &pair[1];
+                let av = vertices(a);
+                let bv = vertices(b);
+                for t in [0.0, 0.125, 0.25, 0.5, 0.75, 0.875, 1.0] {
+                    for row in 0..=GRID {
+                        let offset = row * (GRID + 1);
+                        let mut previous = f32::NEG_INFINITY;
+                        for col in 0..=GRID {
+                            let v = av[offset + col];
+                            let w = bv[offset + col];
+                            let x = v.rest[0] + (w.rest[0] - v.rest[0]) * t;
+                            assert!(x >= previous - 0.000001, "folded contour row");
+                            previous = x;
+                            if matches!(col, 0 | 1 | 47 | 48) {
+                                assert_eq!(v.head_weight, 0.0);
+                                assert_eq!(w.head_weight, 0.0);
+                                assert!(x >= v.rest[0].min(w.rest[0]) - 0.000001);
+                                assert!(x <= v.rest[0].max(w.rest[0]) + 0.000001);
+                                let point = Vec2::new(v.rest[0], v.rest[1]);
+                                let uv = unfit(a, point);
+                                assert!(
+                                    (uv.x - contour_x(a.contour.as_ref().unwrap()[row], col)).abs()
+                                        < 0.000001
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn malformed_or_incomplete_contour_guides_are_rejected() {
+        let mut json: Value = serde_json::from_slice(BUNDLED_MANIFEST).unwrap();
+        let parse = |value: &Value| {
+            ArtConfig::parse(
+                &serde_json::to_vec(value).unwrap(),
+                BUNDLED_PREFIX,
+                |name| {
+                    let (_, bytes) = BUNDLED_PNGS.iter().find(|(file, _)| *file == name)?;
+                    png_header_dimensions(bytes)
+                },
+            )
+        };
+        json["hosts"]["jati"]["front"]["contour"][0][1] = serde_json::json!(0.99);
+        assert!(parse(&json).is_none());
+        let mut json: Value = serde_json::from_slice(BUNDLED_MANIFEST).unwrap();
+        json["hosts"]["jati"]["front"]
+            .as_object_mut()
+            .unwrap()
+            .remove("contour");
+        assert!(parse(&json).is_none());
+    }
+    #[test]
     fn artwork_cut_edge_is_below_table_height() {
         let art = ArtConfig::bundled().unwrap();
         for (host, views) in art.hosts.iter().enumerate() {
@@ -1082,7 +1193,7 @@ mod tests {
             right: 0.56,
             bottom: 0.37,
         };
-        let (_, v) = mesh_grid(rect, rect, |p| p, Some((face, mouth)), GRID, false);
+        let (_, v) = mesh_grid(rect, rect, |p| p, Some((face, mouth)), GRID, false, None);
         assert!(v.iter().any(|p| p.jaw_weight > 0.8));
         assert!(
             v.iter()
