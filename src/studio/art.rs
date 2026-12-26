@@ -14,12 +14,13 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 const NAMES: [&str; 2] = ["jati", "oli"];
 const LOOKS: [&str; 3] = ["left", "front", "right"];
+const REFINED_LOOKS: [&str; 5] = ["left", "mid-left", "front", "mid-right", "right"];
 const GRID: usize = 48;
 const LANDMARKS: usize = 10;
 // These generated character illustrations are released with Slofox under
 // MIT OR Apache-2.0. No source photographs or private GLB files are included.
 const BUNDLED_MANIFEST: &[u8] = include_bytes!("../../assets/avatars/cartoon/art.json");
-const BUNDLED_PNGS: [(&str, &[u8]); 12] = [
+const BUNDLED_PNGS: [(&str, &[u8]); 20] = [
     (
         "jati-art-left-idle.png",
         include_bytes!("../../assets/avatars/cartoon/jati-art-left-idle.png"),
@@ -67,6 +68,38 @@ const BUNDLED_PNGS: [(&str, &[u8]); 12] = [
     (
         "oli-art-right-speech.png",
         include_bytes!("../../assets/avatars/cartoon/oli-art-right-speech.png"),
+    ),
+    (
+        "jati-art-mid-left-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-left-idle.png"),
+    ),
+    (
+        "jati-art-mid-left-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-left-speech.png"),
+    ),
+    (
+        "jati-art-mid-right-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-right-idle.png"),
+    ),
+    (
+        "jati-art-mid-right-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-mid-right-speech.png"),
+    ),
+    (
+        "oli-art-mid-left-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-left-idle.png"),
+    ),
+    (
+        "oli-art-mid-left-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-left-speech.png"),
+    ),
+    (
+        "oli-art-mid-right-idle.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-idle.png"),
+    ),
+    (
+        "oli-art-mid-right-speech.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-mid-right-speech.png"),
     ),
 ];
 const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
@@ -183,7 +216,7 @@ fn default_landmarks(face: Rect, mouth: Rect) -> [Vec2; LANDMARKS] {
     ]
 }
 pub(crate) struct ArtConfig {
-    hosts: [[ViewSpec; 3]; 2],
+    hosts: [Vec<ViewSpec>; 2],
     pub(super) local_images: Vec<(String, Vec<u8>)>,
 }
 pub(super) fn png_header_dimensions(header: &[u8]) -> Option<(u32, u32)> {
@@ -235,9 +268,24 @@ impl ArtConfig {
             return None;
         }
         let mut hosts = Vec::new();
+        let count = NAMES.iter().all(|name| {
+            json["hosts"][*name].get("mid-left").is_some()
+                && json["hosts"][*name].get("mid-right").is_some()
+        });
+        // A legacy three-view manifest remains valid. Midpoint sets are
+        // selected atomically for both hosts, never partially.
+        let looks: &[&str] = if count { &REFINED_LOOKS } else { &LOOKS };
+        if !count
+            && NAMES.iter().any(|name| {
+                json["hosts"][*name].get("mid-left").is_some()
+                    || json["hosts"][*name].get("mid-right").is_some()
+            })
+        {
+            return None;
+        }
         for name in NAMES {
             let mut views = Vec::new();
-            for look in LOOKS {
+            for &look in looks {
                 let spec = &json["hosts"][name][look];
                 // Fixed local filenames only; never read paths from the manifest.
                 let idle = format!("{name}-art-{look}-idle.png");
@@ -292,7 +340,7 @@ impl ArtConfig {
                     landmarks,
                 });
             }
-            hosts.push(views.try_into().ok()?);
+            hosts.push(views);
         }
         Some(Self {
             hosts: hosts.try_into().ok()?,
@@ -307,7 +355,9 @@ pub(crate) struct ArtRig {
     index: usize,
     look: f32,
     look_target: f32,
-    views: [ArtView; 3],
+    look_start: f32,
+    look_elapsed: f32,
+    views: Vec<ArtView>,
     body_mesh: Handle<Mesh>,
     mouth_mesh: Handle<Mesh>,
     body_material: Handle<ArtMaterial>,
@@ -456,27 +506,30 @@ pub(super) fn spawn_host(
             ChildOf(parent),
         ))
         .id();
-    let views = std::array::from_fn(|look| {
-        let spec = &config.hosts[index][look];
-        let (_, vertices) = mesh_grid(
-            spec.bounds,
-            spec.bounds,
-            |uv| fitted(spec, uv),
-            Some((spec.face, spec.idle_patch)),
-            GRID,
-            false,
-        );
-        let center = fitted(spec, spec.idle_patch.center());
-        ArtView {
-            spec: spec.clone(),
-            idle_image: server.load(spec.idle.clone()),
-            mouth_image: server.load(spec.speech.clone()),
-            mouth_rest: Transform::from_xyz(center.x, center.y, 0.002),
-            landmarks: spec.landmarks.map(|p| fitted(spec, p)),
-            vertices,
-        }
-    });
-    let spec = &views[1].spec;
+    let views: Vec<_> = config.hosts[index]
+        .iter()
+        .map(|spec| {
+            let (_, vertices) = mesh_grid(
+                spec.bounds,
+                spec.bounds,
+                |uv| fitted(spec, uv),
+                Some((spec.face, spec.idle_patch)),
+                GRID,
+                false,
+            );
+            let center = fitted(spec, spec.idle_patch.center());
+            ArtView {
+                spec: spec.clone(),
+                idle_image: server.load(spec.idle.clone()),
+                mouth_image: server.load(spec.speech.clone()),
+                mouth_rest: Transform::from_xyz(center.x, center.y, 0.002),
+                landmarks: spec.landmarks.map(|p| fitted(spec, p)),
+                vertices,
+            }
+        })
+        .collect();
+    let center_view = views.len() / 2;
+    let spec = &views[center_view].spec;
     let (body, _) = mesh_grid(
         spec.bounds,
         spec.bounds,
@@ -496,8 +549,8 @@ pub(super) fn spawn_host(
     );
     let body_mesh = meshes.add(body);
     let mouth_mesh = meshes.add(mouth);
-    let body_material = art_material(materials, views[1].idle_image.clone());
-    let mouth_material = art_material(materials, views[1].mouth_image.clone());
+    let body_material = art_material(materials, views[center_view].idle_image.clone());
+    let mouth_material = art_material(materials, views[center_view].mouth_image.clone());
     commands.spawn((
         ArtLayer,
         Mesh3d(body_mesh.clone()),
@@ -511,7 +564,7 @@ pub(super) fn spawn_host(
             ArtLayer,
             Mesh3d(mouth_mesh.clone()),
             MeshMaterial3d(mouth_material.clone()),
-            views[1].mouth_rest,
+            views[center_view].mouth_rest,
             Visibility::Hidden,
             ChildOf(root),
         ))
@@ -520,6 +573,8 @@ pub(super) fn spawn_host(
         index,
         look: 1.0,
         look_target: 1.0,
+        look_start: 1.0,
+        look_elapsed: 0.0,
         views,
         body_mesh,
         mouth_mesh,
@@ -628,14 +683,16 @@ fn gaze_target(relative: f32, previous: f32) -> f32 {
     }
 }
 
-fn advance_look(current: f32, target: f32, seconds: f32) -> f32 {
-    let next = current + (target - current) * (1.0 - (-seconds.max(0.0) / 0.12).exp());
-    if (next - target).abs() < 0.002 {
-        target
-    } else {
-        next
-    }
+fn advance_look(start: f32, target: f32, elapsed: f32) -> f32 {
+    // About 0.68 seconds per quarter turn: ample visible frames even at
+    // 30 fps. Ease continuously through the authored midpoint.
+    let distance = (target - start).abs();
+    let duration = (distance * 0.68).max(0.20);
+    let t = (elapsed.max(0.0) / duration).clamp(0.0, 1.0);
+    let ease = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    start + (target - start) * ease
 }
+
 fn mouth_shape(pose: slofox::audio::SpeechPose, index: usize) -> (f32, f32, f32) {
     let jaw = pose.jaw_open.clamp(0.0, 1.0);
     if index == 0 {
@@ -726,7 +783,7 @@ pub(crate) fn update(
             }
         }
         if active {
-            eprintln!("Artwork avatars: all three gaze directions ready for both hosts");
+            eprintln!("Artwork avatars: all gaze keyframes ready for both hosts");
         }
         *was_active = active;
     }
@@ -759,11 +816,19 @@ pub(crate) fn update(
         let local_camera_yaw = camera_yaw - host.rotation.to_euler(EulerRot::XYZ).1;
         root.rotation = Quat::from_rotation_y(local_camera_yaw);
         let relative = yaw[index] - if session.camera == 0 { 0.0 } else { camera_yaw };
-        rig.look_target = gaze_target(relative, rig.look_target);
-        rig.look = advance_look(rig.look, rig.look_target, time.delta_secs());
-        let lower = rig.look.floor().clamp(0.0, 2.0) as usize;
-        let upper = (lower + 1).min(2);
-        let blend = smoothstep(rig.look - lower as f32);
+        let desired = gaze_target(relative, rig.look_target);
+        if desired != rig.look_target {
+            rig.look_start = rig.look;
+            rig.look_target = desired;
+            rig.look_elapsed = 0.0;
+        }
+        rig.look_elapsed = (rig.look_elapsed + time.delta_secs()).min(2.0);
+        rig.look = advance_look(rig.look_start, rig.look_target, rig.look_elapsed);
+        let last = rig.views.len() - 1;
+        let key = (rig.look * last as f32 * 0.5).clamp(0.0, last as f32);
+        let lower = key.floor() as usize;
+        let upper = (lower + 1).min(last);
+        let blend = smoothstep(key - lower as f32);
         let mouth_anchor = rig.views[lower]
             .mouth_rest
             .translation
@@ -877,9 +942,10 @@ mod tests {
         }
     }
     #[test]
-    fn bundled_art_has_all_six_valid_views_and_twelve_images() {
+    fn bundled_art_has_all_ten_valid_views_and_twenty_images() {
         let art = ArtConfig::bundled().expect("bundled illustrations must be valid");
         for host in &art.hosts {
+            assert_eq!(host.len(), 5);
             for view in host {
                 assert!(view.idle.starts_with(BUNDLED_PREFIX));
                 assert!(view.speech.starts_with(BUNDLED_PREFIX));
@@ -929,17 +995,14 @@ mod tests {
         assert_eq!(gaze_target(0.23, 2.0), 2.0);
         assert_eq!(gaze_target(0.15, 2.0), 1.0);
         let first = advance_look(1.0, 2.0, 1.0 / 30.0);
-        assert!(first > 1.0 && first < 1.5);
-        let mut slow = 1.0;
-        for _ in 0..15 {
-            slow = advance_look(slow, 2.0, 1.0 / 30.0);
-        }
-        let mut fast = 1.0;
-        for _ in 0..30 {
-            fast = advance_look(fast, 2.0, 1.0 / 60.0);
-        }
-        assert!((fast - slow).abs() < 0.001);
-        assert!(slow > 1.95);
+        assert!(first > 1.0 && first < 1.1);
+        assert!((advance_look(1.0, 2.0, 0.34) - 1.5).abs() < 0.0001);
+        let elapsed_30 = (0..20).fold(0.0, |t, _| t + 1.0 / 30.0);
+        let elapsed_60 = (0..40).fold(0.0, |t, _| t + 1.0 / 60.0);
+        assert!(
+            (advance_look(1.0, 2.0, elapsed_30) - advance_look(1.0, 2.0, elapsed_60)).abs() < 0.001
+        );
+        assert_eq!(advance_look(1.0, 2.0, 0.68), 2.0);
     }
     #[test]
     fn affine_morph_maps_landmarks_to_the_same_intermediate_face() {

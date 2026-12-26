@@ -44,13 +44,22 @@ pub struct Options {
     pub christmas: bool,
     #[arg(
         long,
+        conflicts_with = "classic_avatars",
         help = "Use optional local Cartoon avatars (also toggled through F2)"
     )]
     pub cartoon_avatars: bool,
     #[arg(
         long,
-        conflicts_with = "cartoon_avatars",
-        help = "Use the bundled artwork-based 2.5D avatars"
+        help = "Use the original procedural 3D avatars instead of the default cartoon artwork"
+    )]
+    pub classic_avatars: bool,
+    #[arg(
+        long,
+        default_value_t = true,
+        default_value_if("cartoon_avatars", "true", "false"),
+        default_value_if("classic_avatars", "true", "false"),
+        conflicts_with_all = ["cartoon_avatars", "classic_avatars"],
+        help = "Use the bundled artwork-based 2.5D avatars (default)"
     )]
     pub cartoon_art: bool,
     #[arg(
@@ -198,6 +207,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cartoon_art_is_default_with_exclusive_classic_and_external_modes() {
+        let defaults = Options::parse_from(["slofox"]);
+        assert!(defaults.cartoon_art && !defaults.cartoon_avatars && !defaults.classic_avatars);
+        let classic = Options::parse_from(["slofox", "--classic-avatars"]);
+        assert!(!classic.cartoon_art && !classic.cartoon_avatars && classic.classic_avatars);
+        let rig = Options::parse_from(["slofox", "--cartoon-avatars"]);
+        assert!(!rig.cartoon_art && rig.cartoon_avatars && !rig.classic_avatars);
+        assert!(Options::try_parse_from(["slofox", "--classic-avatars", "--cartoon-art"]).is_err());
+        assert!(
+            Options::try_parse_from(["slofox", "--classic-avatars", "--cartoon-avatars"]).is_err()
+        );
+    }
+    #[test]
     fn overlapping_demo_requires_demo_and_art_styles_are_exclusive() {
         assert!(Options::try_parse_from(["slofox", "--demo-overlap"]).is_err());
         assert!(
@@ -255,7 +277,7 @@ mod tests {
 
     #[test]
     fn independent_oli_threshold_preserves_jati_and_classic_defaults() {
-        let classic = Options::parse_from(["slofox"]);
+        let classic = Options::parse_from(["slofox", "--classic-avatars"]);
         assert_eq!(classic.input_threshold(0), classic.input_threshold(1));
         let art = Options::parse_from(["slofox", "--cartoon-art"]);
         assert_eq!(art.input_threshold(0), classic.input_threshold(0));

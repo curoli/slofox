@@ -4,13 +4,14 @@ A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
 Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
 OBS records the app window and the two audio channels.
 
-![Studio with the framed Slofox logo](docs/studio-preview-2026-12-26-cartoon-classic.png)
+![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-26-cartoon-five-keys.png)
 
-## Cartoon avatars (experimental, bundled artwork and optional local 3D models)
+## Cartoon avatars (default bundled artwork and optional local 3D models)
 
 Slofox can load an explicitly chosen pair of local GLB head models, use the
 existing audio-driven host/head/arm animation, and switch to red and champagne
-sleeveless clothing. The current studio remains the default. The models are not
+sleeveless clothing. The illustrated avatars are the default, with the original procedural 3D
+avatars available via `--classic-avatars` or F2. The GLB models are not
 bundled: put your own compatible `jati.glb` and `oli.glb` in
 `$XDG_DATA_HOME/slofox/cartoon-models/` (default `~/.local/share/slofox/cartoon-models/`),
 or pass `--cartoon-model-dir DIRECTORY`. The loader accepts self-contained glTF
@@ -37,36 +38,45 @@ This prototype uses the existing procedural upper-body rig; head assets are
 separate. It does not change the audio routing, OBS setup or recorded audio.
 The experimental GLB files and original reference photographs are not included.
 
-### Artwork-based 2.5D alternative
+### Artwork-based 2.5D default
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-cartoon-refinement.png)
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-cartoon-five-keys.png)
 
-![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-cartoon-refinement.png)
+![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-cartoon-five-keys.png)
 
-The optional artwork mode retains the 3D studio and audio pipeline, but uses
+The default artwork mode retains the 3D studio and audio pipeline, but uses
 bundled illustrated characters instead of the procedural bodies. For optional
 custom artwork, the local directory expects an `art.json` manifest (version 1) describing the normalized subject, face,
 idle mouth patch and speaking mouth patch (and optional normalized facial
 landmarks: forehead, image-left eye, image-right eye, nose, left/right mouth
 corners, chin, left/right cheeks) for left/front/right views of each
-host, plus twelve self-contained PNGs named `jati-art-{left,front,right}-{idle,speech}.png`
-and the equivalent `oli` files. Custom images must be regular 8-bit-or-less PNGs
+host, plus PNGs named `jati-art-{left,front,right}-{idle,speech}.png`
+and the equivalent `oli` files. Bundled art adds `mid-left` and `mid-right`
+for both hosts (five keys each). Custom manifests may include both additional
+views for both hosts, or retain the original three-view format. Custom images must be regular 8-bit-or-less PNGs
 up to 4096 pixels per side with bounded total compressed and decoded sizes.
+The bundled speech textures store only the lossless mouth crops (plus an
+8-pixel filter border); the complete generated source poses remain in the
+repository for reproducibility via `scripts/pack-cartoon-patches.py`. The
+manifest speech rectangles are normalized to the actual sampled textures.
 Each view is a textured, world-space image mesh;
 the mouth is a locally blended patch and the lower face mesh moves with the jaw.
 The existing attention system chooses the gaze view; transitions align the face
 and leave the torso in place. The independent jaw/rounded/wide envelope drives
 the mouth even during a gaze transition and simultaneous speech. The artwork
-mode morphs through intermediate gaze positions (aligned facial landmarks and
-a single alpha-correct dual-texture shader) and uses synchronized display
+mode morphs through five prepared gaze key poses (the intermediate poses use
+landmark-aligned optical flow; `scripts/morph-cartoon-poses.py` regenerates
+them), with continuous aligned facial interpolation and an alpha-correct
+dual-texture shader. Roughly 0.68 seconds per quarter turn shows multiple
+intermediate frames while the mouth moves independently. It uses synchronized display
 presentation; Oli has a stronger jaw response and an independent optional
 microphone threshold (`--microphone-threshold` or F2), with a lower automatic
 artwork-mode threshold. Jati’s original mouth response is unchanged. Use
 `--demo --demo-overlap` for a synthetic, simultaneous-speech demonstration.
 This is a limited-angle prototype, not a fully rigged 3D replacement. Artwork
 mode does not yet support independently articulated arm gestures. It is mutually
-exclusive with the GLB model mode. Activate it with **F2 → Cartoon artwork
-(2.5D prototype)** or:
+exclusive with the GLB model mode. Disable or re-enable it with **F2 → Cartoon
+artwork (2.5D prototype)**. Launch normally or explicitly with:
 
 ```sh
 slofox --demo --clean --cartoon-art
@@ -237,7 +247,7 @@ For a close comparison without audio capture:
 cargo run --locked -- --demo --clean --portrait-preview
 ```
 
-![Portrait view with Jati and Oli and their Slofox logo](docs/portrait-preview-2026-12-26-cartoon-classic.png)
+![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-26-cartoon-five-keys.png)
 
 Set the wall subtitle and calendar date with startup options, for example:
 

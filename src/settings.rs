@@ -697,7 +697,14 @@ mod tests {
 
     fn demo_session() -> Session {
         Session {
-            options: Options::parse_from(["slofox", "--demo", "--clean", "--browser-gain", "12"]),
+            options: Options::parse_from([
+                "slofox",
+                "--demo",
+                "--clean",
+                "--classic-avatars",
+                "--browser-gain",
+                "12",
+            ]),
             readers: Vec::new(),
             envelopes: Default::default(),
             poses: Default::default(),
