@@ -110,6 +110,38 @@ Close the menu before recording, as usual.
 
 ![Portrait view with winter pictures and lights](docs/portrait-preview-2026-12-24-christmas.png)
 
+## Experimental layered avatars
+
+The default illustrated avatars remain unchanged unless launched with
+`--layered-avatars`. This prototype partitions each bundled gaze drawing into
+five exclusive semantic masks rendered as separate artwork entities: rear hair
+and ears, neck/torso/upper arms, face/front hair, and the two forearms.
+The existing independent mouth overlay makes the sixth layer.
+
+The original art is not repainted. Only visible pixels are segmented;
+occluded clothing, hair and arm surfaces do not exist yet. For this reason,
+the five cutouts share a continuous triangulated surface at their boundaries.
+Each forearm has a separate audio-driven elbow/wrist deformation, with a slow
+envelope and anchored shoulders. The illustrated torso holds its
+frontal shape and texture as the head changes gaze, with a continuous
+neck/shoulder transition. This experiment is intentionally
+limited to small seated gestures; larger movements will need completed hidden
+artwork and more articulated parts. Some local texture stretching and existing
+gaze morph artifacts can still occur.
+
+Use `slofox --demo --layered-avatars` to try synthetic conversation without
+opening audio devices; `--demo-gaze 1 --demo-gesture 0|1|2` holds frontal gaze
+and resting, image-left, or image-right arm gesture respectively. Combine
+with `--demo-overlap` for concurrent mouth and gesture animation.
+Regenerate the authored label maps with `python3 scripts/trace-cartoon-layers.py`
+(requires Pillow). They are compact semantic assets, not source photos.
+The layer experiment uses only the bundled artwork and does not apply masks
+to external models.
+
+![Layer experiment during a head turn and one raised forearm](docs/studio-preview-2026-12-26-layered-experiment.png)
+
+![Layer experiment from the side with an independent forearm gesture](docs/portrait-preview-2026-12-26-layered-experiment.png)
+
 ## Prototype
 
 The framed host logo uses the same illustrated portraits as the default avatars.

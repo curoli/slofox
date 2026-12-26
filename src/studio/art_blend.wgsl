@@ -8,12 +8,34 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var from_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var to_image: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var to_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var<uniform> layer: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var mask_from: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var mask_to: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var front_image: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var front_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var front_mask: texture_2d<f32>;
+
+// Semantic masks use RGB bit labels, not alpha. Sample them without
+// filtering so adjacent layers are mutually exclusive even on seams.
+fn label(tex: texture_2d<f32>, uv: vec2<f32>) -> u32 {
+    let size = textureDimensions(tex);
+    let pos = min(vec2<u32>(clamp(uv,vec2(0.0),vec2(1.0))*vec2<f32>(size)), size - vec2<u32>(1u));
+    let c = textureLoad(tex,vec2<i32>(pos),0).rgb;
+    return select(0u,1u,c.r > 0.5) + select(0u,2u,c.g > 0.5) + select(0u,4u,c.b > 0.5);
+}
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     let a = textureSample(from_image, from_sampler, in.uv);
     let b = textureSample(to_image, to_sampler, in.uv_b);
     let blend = clamp(params.x, 0.0, 1.0);
+    if layer.x > 0.5 {
+        // Every layer sees the same partition at a given interpolated gaze;
+        // it cannot draw a second copy of the other layer's pixels.
+        let gaze_id = select(label(mask_from,in.uv),label(mask_to,in.uv_b),blend >= 0.5);
+        let id = select(label(front_mask,in.color.rg),gaze_id,in.color.b >= 0.5);
+        if id != u32(layer.x) { discard; }
+    }
     // High-contrast features that differ after geometric registration should
     // not produce an equal-strength double exposure. Preserve the frontal
     // drawing's detail where the textures disagree; both endpoints still
@@ -23,8 +45,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let favored = select(1.0 - pow(1.0 - blend, 5.0), pow(blend, 5.0), params.w > 0.5);
     let interior = min(a.a, b.a);
     let color_blend = mix(blend, favored, params.z * conflict * interior);
-    let mixed = mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), color_blend);
-    let alpha = mix(mixed.a, min(a.a, b.a), params.z * 0.95 * 4.0 * blend * (1.0 - blend));
+    var mixed = mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), color_blend);
+    var alpha = mix(mixed.a, min(a.a, b.a), params.z * 0.95 * 4.0 * blend * (1.0 - blend));
+    if layer.x > 0.5 {
+        // Use the original frontal texture with its own registered UVs for
+        // the anchored torso and arms. Blend through the neck into gaze art.
+        let front = textureSample(front_image,front_sampler,in.color.rg);
+        let head = clamp(in.color.b,0.0,1.0);
+        mixed = mix(vec4(front.rgb*front.a,front.a),mixed,head);
+        alpha = mix(front.a,alpha,head);
+    }
     let opacity = clamp(params.y, 0.0, 1.0) * in.color.a;
     let color = vec4(mixed.rgb / max(mixed.a, 0.00001), alpha * opacity);
     var pbr_input = pbr_input_from_standard_material(in, is_front);

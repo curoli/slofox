@@ -158,8 +158,11 @@ fn main() -> ExitCode {
             .calendar_date
             .unwrap_or_else(|| chrono::Local::now().date_naive()),
     };
-    let cartoon_models =
-        studio::cartoon::ModelFiles::discover(options.cartoon_model_dir.as_deref());
+    let cartoon_models = if options.layered_avatars {
+        studio::cartoon::ModelFiles::bundled_art_only()
+    } else {
+        studio::cartoon::ModelFiles::discover(options.cartoon_model_dir.as_deref())
+    };
     let cartoon_status = cartoon_models.status();
     let art_status = cartoon_models.art_status();
     if options.cartoon_avatars && cartoon_status == studio::cartoon::Status::Unavailable {

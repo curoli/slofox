@@ -64,6 +64,10 @@ pub struct Options {
         help = "Use the bundled artwork-based 2.5D avatars (default)"
     )]
     pub cartoon_art: bool,
+    #[arg(long, conflicts_with_all = ["classic_avatars", "cartoon_avatars", "cartoon_model_dir"], help = "Experiment: use independently animated layers for the bundled illustrated avatars")]
+    pub layered_avatars: bool,
+    #[arg(long, requires_all = ["demo", "layered_avatars"], value_parser = demo_gaze, help = "Freeze experimental gesture intensity (0=rest, 1=left arm, 2=right arm)")]
+    pub demo_gesture: Option<f32>,
     #[arg(
         long,
         value_name = "DIRECTORY",
@@ -229,6 +233,40 @@ mod tests {
             assert!(Options::try_parse_from(["slofox", "--demo", "--demo-gaze", invalid]).is_err());
         }
         assert!(Options::try_parse_from(["slofox", "--demo-gaze", "0.5"]).is_err());
+    }
+    #[test]
+    fn layer_experiment_is_opt_in_and_demo_pose_is_guarded() {
+        assert!(!Options::parse_from(["slofox"]).layered_avatars);
+        let options = Options::try_parse_from([
+            "slofox",
+            "--demo",
+            "--layered-avatars",
+            "--demo-gesture",
+            "1",
+        ])
+        .unwrap();
+        assert!(options.layered_avatars && options.cartoon_art);
+        assert_eq!(options.demo_gesture, Some(1.0));
+        for args in [
+            vec!["slofox", "--layered-avatars", "--classic-avatars"],
+            vec![
+                "slofox",
+                "--layered-avatars",
+                "--cartoon-model-dir",
+                "custom",
+            ],
+            vec!["slofox", "--layered-avatars", "--demo-gesture", "1"],
+            vec!["slofox", "--demo", "--demo-gesture", "1"],
+            vec![
+                "slofox",
+                "--demo",
+                "--layered-avatars",
+                "--demo-gesture",
+                "3",
+            ],
+        ] {
+            assert!(Options::try_parse_from(args).is_err());
+        }
     }
     #[test]
     fn cartoon_art_is_default_with_exclusive_classic_and_external_modes() {
