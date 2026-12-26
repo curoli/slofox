@@ -15,7 +15,9 @@ bundled: put your own compatible `jati.glb` and `oli.glb` in
 `$XDG_DATA_HOME/slofox/cartoon-models/` (default `~/.local/share/slofox/cartoon-models/`),
 or pass `--cartoon-model-dir DIRECTORY`. The loader accepts self-contained glTF
 2 binary scenes with no linked resources, cameras or lights, at most 48 MiB per
-file. Each requires uniquely named `EyeLeft`, `EyeRight`, `UpperLip`, `LowerLip`,
+file, at most eight embedded PNG textures and a cumulative decoded texture
+budget of 128 MiB per model. Custom files must be regular files; validated
+bytes are snapshotted for loading, so later disk changes cannot alter them. Each requires uniquely named `EyeLeft`, `EyeRight`, `UpperLip`, `LowerLip`,
 `MouthInterior`, and `Teeth` animation pivots; optional `HairSwing` moves subtly.
 Both must load successfully before **F2 → Cartoon 3D model (prototype)** can
 switch the appearance. Missing/invalid models leave the original avatars visible.
@@ -31,16 +33,18 @@ The experimental GLB files and original reference photographs are not included.
 
 ### Artwork-based 2.5D alternative
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-cartoon-art.png)
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-cartoon-crossfade.png)
 
-![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-cartoon-art.png)
+![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-cartoon-crossfade.png)
 
 The optional artwork mode retains the 3D studio and audio pipeline, but uses
 bundled illustrated characters instead of the procedural bodies. For optional
 custom artwork, the local directory expects an `art.json` manifest (version 1) describing the normalized subject, face,
 idle mouth patch and speaking mouth patch for left/front/right views of each
 host, plus twelve self-contained PNGs named `jati-art-{left,front,right}-{idle,speech}.png`
-and the equivalent `oli` files. Each view is a textured, world-space image mesh;
+and the equivalent `oli` files. Custom images must be regular 8-bit-or-less PNGs
+up to 4096 pixels per side with bounded total compressed and decoded sizes.
+Each view is a textured, world-space image mesh;
 the mouth is a locally blended patch and the lower face mesh moves with the jaw.
 The existing attention system chooses the gaze view; transitions align the face
 and leave the torso in place. The independent jaw/rounded/wide envelope drives

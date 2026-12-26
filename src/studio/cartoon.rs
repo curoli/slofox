@@ -2,6 +2,7 @@
 //! Personal GLB models remain external; the approved artwork is embedded.
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -14,6 +15,33 @@ use crate::Session;
 
 const MAX_MODEL_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TEXTURES: usize = 8;
+const MAX_TEXTURE_BYTES: u64 = 128 * 1024 * 1024;
+const LOCAL_PREFIX: &str = "embedded://slofox/local-cartoon/";
+
+// Snapshot only bounded regular files before handing anything to Bevy's loader.
+// Nonblocking/no-follow opening closes the Unix race with FIFOs and symlinks.
+pub(super) fn read_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
 const FILES: [&str; 2] = ["jati.glb", "oli.glb"];
 const RIG_NAMES: [&str; 6] = [
     "EyeLeft",
@@ -35,7 +63,7 @@ pub(crate) enum Status {
 
 #[derive(Resource, Default)]
 pub(crate) struct ModelFiles {
-    directory: Option<PathBuf>,
+    glbs: Option<[Vec<u8>; 2]>,
     has_glb: bool,
     pub(crate) art: Option<super::art::ArtConfig>,
 }
@@ -72,9 +100,16 @@ impl ModelFiles {
         if directory.to_str().is_none() {
             return fallback();
         }
-        let has_glb = FILES
+        let glbs = FILES
             .iter()
-            .all(|name| validate_model(&directory.join(name)).is_ok());
+            .map(|name| {
+                let bytes = read_bounded(&directory.join(name), MAX_MODEL_BYTES)?;
+                validate_glb(&bytes).ok()?;
+                Some(bytes)
+            })
+            .collect::<Option<Vec<_>>>()
+            .and_then(|v| v.try_into().ok());
+        let has_glb = glbs.is_some();
         let art = super::art::ArtConfig::load(&directory).or_else(|| {
             if explicit {
                 None
@@ -85,11 +120,7 @@ impl ModelFiles {
         if !has_glb && art.is_none() {
             return fallback();
         }
-        Self {
-            directory: Some(directory),
-            has_glb,
-            art,
-        }
+        Self { glbs, has_glb, art }
     }
 
     pub(crate) fn has_glb(&self) -> bool {
@@ -101,10 +132,6 @@ impl ModelFiles {
         } else {
             Status::Unavailable
         }
-    }
-
-    pub(crate) fn asset_directory(&self) -> Option<&str> {
-        self.directory.as_deref().and_then(Path::to_str)
     }
 
     pub(crate) fn status(&self) -> Status {
@@ -144,6 +171,7 @@ fn validate_glb(bytes: &[u8]) -> Result<(), &'static str> {
             return Err("external or data URI resources are not supported");
         }
     }
+    validate_texture_budget(&json, bytes, 20 + size)?;
     if json["cameras"].as_array().is_some_and(|a| !a.is_empty())
         || json["extensionsUsed"]
             .as_array()
@@ -168,16 +196,92 @@ fn validate_glb(bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn validate_model(path: &Path) -> Result<(), &'static str> {
-    let metadata = fs::metadata(path).map_err(|_| "file not found")?;
-    if !metadata.is_file() || metadata.len() > MAX_MODEL_BYTES {
-        return Err("model not a bounded regular file");
+fn validate_texture_budget(
+    json: &Value,
+    bytes: &[u8],
+    bin_header: usize,
+) -> Result<(), &'static str> {
+    let Some(images) = json.get("images") else {
+        return Ok(());
+    };
+    let images = images.as_array().ok_or("invalid image array")?;
+    if images.len() > MAX_TEXTURES {
+        return Err("too many embedded textures");
     }
-    let bytes = fs::read(path).map_err(|_| "could not read model")?;
-    if bytes.len() as u64 > MAX_MODEL_BYTES {
-        return Err("oversized model");
+    if images.is_empty() {
+        return Ok(());
     }
-    validate_glb(&bytes)
+    let length = u32_at(bytes, bin_header).ok_or("missing binary chunk")? as usize;
+    if bytes.get(bin_header + 4..bin_header + 8) != Some(b"BIN\0") {
+        return Err("missing binary chunk");
+    }
+    let bin = bytes
+        .get(bin_header + 8..bin_header + 8 + length)
+        .ok_or("truncated binary chunk")?;
+    let views = json["bufferViews"]
+        .as_array()
+        .ok_or("missing buffer views")?;
+    let mut decoded = 0u64;
+    for image in images {
+        if image["mimeType"] != "image/png" {
+            return Err("only embedded PNG textures are supported");
+        }
+        let index = image["bufferView"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or("invalid image buffer view")?;
+        let view = views.get(index).ok_or("invalid image buffer view")?;
+        if view["buffer"].as_u64() != Some(0) {
+            return Err("invalid image buffer");
+        }
+        let offset = view
+            .get("byteOffset")
+            .map_or(Some(0), Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or("invalid image offset")?;
+        let size = view["byteLength"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or("invalid image size")?;
+        let end = offset.checked_add(size).ok_or("invalid image extent")?;
+        let image_bytes = bin.get(offset..end).ok_or("truncated image")?;
+        let (w, h) = super::art::png_header_dimensions(image_bytes)
+            .ok_or("invalid or oversized PNG texture")?;
+        decoded += u64::from(w) * u64::from(h) * 4;
+        if decoded > MAX_TEXTURE_BYTES {
+            return Err("decoded texture budget exceeded");
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn register_local_assets(app: &mut App) {
+    let (glbs, images) = {
+        let mut files = app.world_mut().resource_mut::<ModelFiles>();
+        (
+            files.glbs.take(),
+            files
+                .art
+                .as_mut()
+                .map(|art| std::mem::take(&mut art.local_images))
+                .unwrap_or_default(),
+        )
+    };
+    let registry = app
+        .world()
+        .resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>();
+    let register = |name: &str, bytes: Vec<u8>| {
+        let path = Path::new("slofox/local-cartoon").join(name);
+        registry.insert_asset(path.clone(), &path, bytes);
+    };
+    if let Some(glbs) = glbs {
+        for (name, bytes) in FILES.into_iter().zip(glbs) {
+            register(name, bytes);
+        }
+    }
+    for (name, bytes) in images {
+        register(&name, bytes);
+    }
 }
 
 #[derive(Component)]
@@ -247,7 +351,7 @@ pub(super) fn spawn_head(
             settings.load_lights = false;
             settings.load_animations = false;
         })
-        .load(format!("{}#Scene0", FILES[index]));
+        .load(format!("{LOCAL_PREFIX}{}#Scene0", FILES[index]));
     commands.spawn((
         CartoonScene { index },
         VariantVisibility { cartoon: true },
@@ -452,6 +556,68 @@ mod tests {
         bytes.extend(b"JSON");
         bytes.extend(json);
         bytes
+    }
+    fn textured_glb(dimensions: &[(u32, u32)], depth: u8) -> Vec<u8> {
+        let mut bin = Vec::new();
+        let mut views = Vec::new();
+        let mut images = Vec::new();
+        for (i, &(w, h)) in dimensions.iter().enumerate() {
+            let start = bin.len();
+            bin.extend(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+            bin.extend(w.to_be_bytes());
+            bin.extend(h.to_be_bytes());
+            bin.extend([depth, 6, 0, 0, 0, 0, 0, 0]);
+            views.push(serde_json::json!({"buffer":0,"byteOffset":start,"byteLength":32}));
+            images.push(serde_json::json!({"mimeType":"image/png","bufferView":i}));
+        }
+        let nodes = RIG_NAMES.map(|name| serde_json::json!({"name":name}));
+        let mut bytes = mock_glb(
+            serde_json::json!({"scenes":[{}],"nodes":nodes,"images":images,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]}),
+        );
+        bytes.extend((bin.len() as u32).to_le_bytes());
+        bytes.extend(b"BIN\0");
+        bytes.extend(bin);
+        let length = bytes.len() as u32;
+        bytes[8..12].copy_from_slice(&length.to_le_bytes());
+        bytes
+    }
+    #[test]
+    fn texture_budget_bounds_count_dimensions_bit_depth_and_total_decoded_size() {
+        assert!(validate_glb(&textured_glb(&[(1024, 1024); 4], 8)).is_ok());
+        assert!(validate_glb(&textured_glb(&[(1, 1); 9], 8)).is_err());
+        assert!(validate_glb(&textured_glb(&[(4097, 1)], 8)).is_err());
+        assert!(validate_glb(&textured_glb(&[(1, 1)], 16)).is_err());
+        assert!(validate_glb(&textured_glb(&[(4096, 4096); 2], 8)).is_ok());
+        assert!(validate_glb(&textured_glb(&[(4096, 4096); 3], 8)).is_err());
+        let mut invalid = textured_glb(&[(1, 1)], 8);
+        invalid.pop();
+        assert!(validate_glb(&invalid).is_err());
+    }
+    #[test]
+    fn bounded_assets_reject_oversized_files_and_non_regular_entries() {
+        let root = std::env::temp_dir().join(format!("slofox-asset-bounds-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let data = root.join("regular");
+        fs::write(&data, b"12345").unwrap();
+        assert_eq!(read_bounded(&data, 5).unwrap(), b"12345");
+        assert!(read_bounded(&data, 4).is_none());
+        assert!(read_bounded(&root, 5).is_none());
+        #[cfg(unix)]
+        {
+            let symlink = root.join("symlink");
+            std::os::unix::fs::symlink(&data, &symlink).unwrap();
+            assert!(read_bounded(&symlink, 5).is_none());
+            let fifo = root.join("fifo");
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(&fifo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            assert!(read_bounded(&fifo, 5).is_none());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn rejects_external_resources_and_incomplete_rig() {

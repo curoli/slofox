@@ -8,11 +8,7 @@ use bevy::{
     prelude::*,
 };
 use serde_json::Value;
-use std::{
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 const NAMES: [&str; 2] = ["jati", "oli"];
 const LOOKS: [&str; 3] = ["left", "front", "right"];
 const GRID: usize = 48;
@@ -144,19 +140,14 @@ struct ViewSpec {
 }
 pub(crate) struct ArtConfig {
     hosts: [[ViewSpec; 3]; 2],
+    pub(super) local_images: Vec<(String, Vec<u8>)>,
 }
-fn png_dimensions(path: &Path) -> Option<(u32, u32)> {
-    let mut file = fs::File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() < 24 || meta.len() > 20 * 1024 * 1024 {
-        return None;
-    }
-    let mut header = [0u8; 24];
-    file.read_exact(&mut header).ok()?;
-    png_header_dimensions(&header)
-}
-fn png_header_dimensions(header: &[u8]) -> Option<(u32, u32)> {
-    if header.len() < 24 || &header[..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" {
+pub(super) fn png_header_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() < 29
+        || &header[..8] != b"\x89PNG\r\n\x1a\n"
+        || &header[8..16] != b"\0\0\0\rIHDR"
+        || !matches!(header[24], 1 | 2 | 4 | 8)
+    {
         return None;
     }
     let w = u32::from_be_bytes(header[16..20].try_into().ok()?);
@@ -165,14 +156,25 @@ fn png_header_dimensions(header: &[u8]) -> Option<(u32, u32)> {
 }
 impl ArtConfig {
     pub(crate) fn load(directory: &Path) -> Option<Self> {
-        let manifest = directory.join("art.json");
-        if fs::metadata(&manifest).ok()?.len() > 32 * 1024 {
-            return None;
-        }
-        Self::parse(&fs::read(manifest).ok()?, "", |name| {
-            png_dimensions(&directory.join(name))
-        })
+        let manifest = super::cartoon::read_bounded(&directory.join("art.json"), 32 * 1024)?;
+        let mut images = Vec::new();
+        let mut decoded = 0u64;
+        let mut compressed = 0u64;
+        let mut art = Self::parse(&manifest, "embedded://slofox/local-cartoon/", |name| {
+            let bytes = super::cartoon::read_bounded(&directory.join(name), 20 * 1024 * 1024)?;
+            let (w, h) = png_header_dimensions(&bytes)?;
+            decoded += u64::from(w) * u64::from(h) * 4;
+            compressed += bytes.len() as u64;
+            if decoded > 192 * 1024 * 1024 || compressed > 64 * 1024 * 1024 {
+                return None;
+            }
+            images.push((name.to_owned(), bytes));
+            Some((w, h))
+        })?;
+        art.local_images = images;
+        Some(art)
     }
+
     pub(crate) fn bundled() -> Option<Self> {
         Self::parse(BUNDLED_MANIFEST, BUNDLED_PREFIX, |name| {
             let (_, bytes) = BUNDLED_PNGS.iter().find(|(file, _)| *file == name)?;
@@ -182,7 +184,7 @@ impl ArtConfig {
     fn parse(
         manifest: &[u8],
         prefix: &str,
-        dimensions: impl Fn(&str) -> Option<(u32, u32)>,
+        mut dimensions: impl FnMut(&str) -> Option<(u32, u32)>,
     ) -> Option<Self> {
         let json: Value = serde_json::from_slice(manifest).ok()?;
         if json["version"].as_u64() != Some(1) {
@@ -226,6 +228,7 @@ impl ArtConfig {
         }
         Some(Self {
             hosts: hosts.try_into().ok()?,
+            local_images: Vec::new(),
         })
     }
 }
@@ -256,6 +259,18 @@ struct DeformVertex {
     eye_weight: f32,
     eye_delta: f32,
     head_weight: f32,
+}
+fn view_weight(index: usize, lower: usize, upper: usize, blend: f32) -> f32 {
+    if lower == upper {
+        return if index == lower { 1.0 } else { 0.0 };
+    }
+    if index == lower {
+        1.0 - blend
+    } else if index == upper {
+        blend
+    } else {
+        0.0
+    }
 }
 fn smoothstep(k: f32) -> f32 {
     let k = k.clamp(0.0, 1.0);
@@ -587,13 +602,7 @@ pub(crate) fn update(
             0.0
         };
         for (i, v) in rig.views.iter().enumerate() {
-            let weight = if i == lower {
-                1.0
-            } else if i == upper {
-                blend
-            } else {
-                0.0
-            };
+            let weight = view_weight(i, lower, upper, blend);
             let z = if i == lower { 0.0 } else { 0.004 };
             let head_shift = face_anchor - v.face_anchor;
             let mouth_shift = mouth_anchor - v.mouth_rest.translation.truncate();
@@ -644,6 +653,18 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn view_fade_transitions_have_no_abrupt_outgoing_silhouette() {
+        for blend in [0.0, 0.1, 0.5, 0.9, 1.0] {
+            assert_eq!(view_weight(0, 0, 1, blend), 1.0 - blend);
+            assert_eq!(view_weight(1, 0, 1, blend), blend);
+            assert_eq!(view_weight(2, 0, 1, blend), 0.0);
+        }
+        for index in 0..3 {
+            assert_eq!(view_weight(index, 0, 1, 1.0), view_weight(index, 1, 2, 0.0));
+            assert_eq!(view_weight(index, 1, 2, 1.0), view_weight(index, 2, 2, 0.0));
+        }
+    }
     #[test]
     fn bundled_art_has_all_six_valid_views_and_twelve_images() {
         let art = ArtConfig::bundled().expect("bundled illustrations must be valid");

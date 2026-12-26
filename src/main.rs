@@ -160,10 +160,6 @@ fn main() -> ExitCode {
     };
     let cartoon_models =
         studio::cartoon::ModelFiles::discover(options.cartoon_model_dir.as_deref());
-    let mut asset_plugin = bevy::asset::AssetPlugin::default();
-    if let Some(directory) = cartoon_models.asset_directory() {
-        asset_plugin.file_path = directory.into();
-    }
     let cartoon_status = cartoon_models.status();
     let art_status = cartoon_models.art_status();
     if options.cartoon_avatars && cartoon_status == studio::cartoon::Status::Unavailable {
@@ -201,7 +197,7 @@ fn main() -> ExitCode {
         .insert_resource(recording_ui::RecordingUi::new(legacy))
         .insert_resource(signs)
         .insert_resource(WinitSettings::continuous())
-        .add_plugins(DefaultPlugins.set(asset_plugin).set(WindowPlugin {
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Slofox — Talk Show Studio".into(),
                 resolution: WindowResolution::new(1280, 720).with_scale_factor_override(1.0),
@@ -211,6 +207,7 @@ fn main() -> ExitCode {
             ..default()
         }))
         .add_plugins(studio::art::register_bundled_art)
+        .add_plugins(studio::cartoon::register_local_assets)
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
         .add_observer(studio::cartoon::bind_rig)
         .add_systems(First, pace_frames)
