@@ -286,6 +286,13 @@ pub(crate) struct ArtBlend {
     lips_to_u: Vec4,
     #[uniform(120)]
     lips_to_v: Vec4,
+    #[uniform(121)]
+    lips_from_seam: Vec4,
+    #[uniform(122)]
+    lips_to_seam: Vec4,
+    // Source upper-lip curvature for each view, lower-only opening and cavity depth.
+    #[uniform(123)]
+    lip_opening: Vec4,
 }
 impl MaterialExtension for ArtBlend {
     fn fragment_shader() -> ShaderRef {
@@ -831,6 +838,9 @@ fn art_material(materials: &mut Assets<ArtMaterial>, image: Handle<Image>) -> Ha
             lips_from_v: Vec4::ZERO,
             lips_to_u: Vec4::ZERO,
             lips_to_v: Vec4::ZERO,
+            lips_from_seam: Vec4::ZERO,
+            lips_to_seam: Vec4::ZERO,
+            lip_opening: Vec4::new(0.0, 0.0, 1.0, 0.0),
             clean_from_rect: Vec4::new(0.0, 0.0, 1.0, 1.0),
             clean_to_rect: Vec4::new(0.0, 0.0, 1.0, 1.0),
         },
@@ -1387,6 +1397,45 @@ fn idle_speech_corners(host: usize, key: usize) -> [Vec2; 2] {
     }
 }
 
+// The maxilla (nose and upper lip) is stationary during a jaw opening.
+// Leave an entire mesh cell of margin below the lowest commissure so an
+// interpolated triangle cannot drag the upper lip or the nose down.
+// Increase toward the chin; then ease locally back to the fixed neck.
+fn layered_jaw_weight(spec: &ViewSpec, corners: [Vec2; 2], uv: Vec2, column: usize) -> f32 {
+    let center = (corners[0].x + corners[1].x) * 0.5;
+    let xmask = 1.0
+        - smoothstep(
+            ((uv.x - center).abs() - spec.face.width() * 0.16) / (spec.face.width() * 0.34),
+        );
+    let pinned =
+        corners[0].y.max(corners[1].y) + 0.009 + spec.bounds.height() / GRID as f32 + 0.006;
+    let lower = smoothstep((uv.y - pinned) / 0.019);
+    let neck = 1.0 - smoothstep((uv.y - spec.face.bottom) / 0.030);
+    let skin = if column > SKIN_LEFT && column < SKIN_RIGHT {
+        smoothstep((column - SKIN_LEFT).min(SKIN_RIGHT - column) as f32 / 3.0)
+    } else {
+        0.0
+    };
+    xmask * lower * neck * skin
+}
+
+// The upper edge of the opening dips slightly between the commissures.
+// These measured offsets are expressed in the speaking crop's UV space.
+fn upper_lip_curve(host: usize, key: usize) -> f32 {
+    match (host, key) {
+        (0, 0) => 0.125,
+        (0, 4) => 0.105,
+        (0, _) => 0.11,
+        (1, 0) => 0.095,
+        (1, 4) => 0.09,
+        _ => 0.075,
+    }
+}
+
+fn mouth_seam(corners: [Vec2; 2]) -> Vec4 {
+    Vec4::new(corners[0].x, corners[0].y, corners[1].x, corners[1].y)
+}
+
 fn registered_mouth_point(view: &ArtView, tx: f32, ty: f32, width: f32, height: f32) -> Vec2 {
     let spec = &view.spec;
     let [a, b] = view.source_corners.expect("bundled mouth corners");
@@ -1666,7 +1715,13 @@ pub(crate) fn update(
         let wrists: [Vec2; 2] =
             std::array::from_fn(|side| fitted(&front.spec, wrist_uv(index, side, center_view)));
         let landmarks = std::array::from_fn(|i| a.landmarks[i].lerp(b.landmarks[i], blend));
-        let jaw_displacement = if index == 0 { 0.022 } else { 0.043 };
+        let jaw_displacement = match (index, layered_mode) {
+            (0, _) => 0.022,
+            // A local jaw field already provides deformation of the chin;
+            // limit the displacement so it cannot stretch the lip itself.
+            (1, true) => 0.028,
+            _ => 0.043,
+        };
         // One mesh and a single fragment shader blend opaque overlapping
         // pixels correctly; unlike two translucent layers, the background
         // cannot show through the middle of the face during a turn.
@@ -1694,7 +1749,24 @@ pub(crate) fn update(
                 } else {
                     morph
                 };
-                let jaw_weight = p0.jaw_weight + (p1.jaw_weight - p0.jaw_weight) * blend;
+                let (uv_a, uv_b) = if blend <= 0.0001 || lower == upper {
+                    (unfit(&a.spec, a_rest), unfit(&b.spec, b_rest))
+                } else {
+                    (
+                        sample_morphed(a, a_rest, morph, &landmarks, *p0),
+                        sample_morphed(b, b_rest, morph, &landmarks, *p1),
+                    )
+                };
+                let (weight_a, weight_b) = if layered_mode {
+                    let col = vertex_index % (GRID + 1);
+                    (
+                        layered_jaw_weight(&a.spec, idle_speech_corners(index, lower), uv_a, col),
+                        layered_jaw_weight(&b.spec, idle_speech_corners(index, upper), uv_b, col),
+                    )
+                } else {
+                    (p0.jaw_weight, p1.jaw_weight)
+                };
+                let jaw_weight = weight_a + (weight_b - weight_a) * blend;
                 let eye_weight = p0.eye_weight + (p1.eye_weight - p0.eye_weight) * blend;
                 let eye_delta = p0.eye_delta + (p1.eye_delta - p0.eye_delta) * blend;
                 positions.push([
@@ -1703,13 +1775,8 @@ pub(crate) fn update(
                         + 0.55 * blink * eye_weight * eye_delta,
                     0.0,
                 ]);
-                if blend <= 0.0001 || lower == upper {
-                    uvs_a.push(unfit(&a.spec, a_rest).to_array());
-                    uvs_b.push(unfit(&b.spec, b_rest).to_array());
-                } else {
-                    uvs_a.push(sample_morphed(a, a_rest, morph, &landmarks, *p0).to_array());
-                    uvs_b.push(sample_morphed(b, b_rest, morph, &landmarks, *p1).to_array());
-                }
+                uvs_a.push(uv_a.to_array());
+                uvs_b.push(uv_b.to_array());
             }
             // The torso and forearms still share their continuous elbow
             // deformation. The latter use separately supported distal
@@ -1803,14 +1870,24 @@ pub(crate) fn update(
                             material.extension.layer.y = mouth_opacity;
                             material.extension.lips_from = a.mouth_image.clone();
                             material.extension.lips_to = b.mouth_image.clone();
-                            // Narrow variation in corner-to-corner distance
-                            // while the jaw and lower lip supply opening.
-                            let [u, v] = mouth_uv_transform(a, width, height);
+                            // Fix the upper lip vertically. The shader expands
+                            // only below the authored upper-lip seam.
+                            let [u, v] = mouth_uv_transform(a, width, 1.0);
                             material.extension.lips_from_u = u;
                             material.extension.lips_from_v = v;
-                            let [u, v] = mouth_uv_transform(b, width, height);
+                            let [u, v] = mouth_uv_transform(b, width, 1.0);
                             material.extension.lips_to_u = u;
                             material.extension.lips_to_v = v;
+                            material.extension.lips_from_seam =
+                                mouth_seam(a.source_corners.expect("bundled lip corners"));
+                            material.extension.lips_to_seam =
+                                mouth_seam(b.source_corners.expect("bundled lip corners"));
+                            material.extension.lip_opening = Vec4::new(
+                                upper_lip_curve(index, lower),
+                                upper_lip_curve(index, upper),
+                                (1.25 * height - 0.15).clamp(0.35, 1.5),
+                                if index == 0 { 0.15 } else { 0.20 },
+                            );
                         }
                     }
                 }
@@ -2083,6 +2160,70 @@ mod tests {
                     );
                     assert!(q.distance(source[i]) < 1e-4);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn layered_jaw_pins_upper_lip_and_nose_but_moves_chin() {
+        let art = ArtConfig::bundled().unwrap();
+        for (host, views) in art.hosts.iter().enumerate() {
+            for (key, spec) in views.iter().enumerate() {
+                let (_, verts) = mesh_grid(
+                    spec.bounds,
+                    spec.bounds,
+                    |uv| fitted(spec, uv),
+                    Some((spec.face, spec.idle_patch)),
+                    GRID,
+                    false,
+                    spec.contour.as_ref(),
+                );
+                let corners = idle_speech_corners(host, key);
+                let uvs: Vec<_> = verts
+                    .iter()
+                    .map(|p| unfit(spec, Vec2::new(p.rest[0], p.rest[1])))
+                    .collect();
+                let weights: Vec<_> = uvs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, uv)| layered_jaw_weight(spec, corners, *uv, i % (GRID + 1)))
+                    .collect();
+                // Reproduce interpolation inside the triangles actually used
+                // by mesh_grid, rather than only testing the weight function.
+                let at = |p: Vec2| {
+                    for row in 0..GRID {
+                        for col in 0..GRID {
+                            let i = row * (GRID + 1) + col;
+                            let n = GRID + 1;
+                            for [a, b, c] in [[i, i + n, i + 1], [i + 1, i + n, i + n + 1]] {
+                                let mat = Mat2::from_cols(uvs[b] - uvs[a], uvs[c] - uvs[a]);
+                                if mat.determinant().abs() < 1e-10 {
+                                    continue;
+                                }
+                                let q = mat.inverse() * (p - uvs[a]);
+                                if q.x >= -1e-5 && q.y >= -1e-5 && q.x + q.y <= 1.00001 {
+                                    return weights[a] * (1.0 - q.x - q.y)
+                                        + weights[b] * q.x
+                                        + weights[c] * q.y;
+                                }
+                            }
+                        }
+                    }
+                    panic!("point outside mesh: host {host} key {key} {p:?}");
+                };
+                assert!(at(spec.landmarks[3]).abs() < 1e-6);
+                for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let upper_lip =
+                        corners[0].lerp(corners[1], t) + Vec2::Y * 0.009 * 4.0 * t * (1.0 - t);
+                    assert!(
+                        at(upper_lip).abs() < 1e-6,
+                        "upper lip moves: {host}, {key}, {t}"
+                    );
+                }
+                assert!(
+                    at(spec.landmarks[6]) > 0.35,
+                    "chin must move: {host}, {key}"
+                );
             }
         }
     }

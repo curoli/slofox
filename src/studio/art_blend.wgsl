@@ -24,6 +24,25 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(118) var<uniform> lips_from_v: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(119) var<uniform> lips_to_u: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(120) var<uniform> lips_to_v: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(121) var<uniform> lips_from_seam: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(122) var<uniform> lips_to_seam: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(123) var<uniform> lip_opening: vec4<f32>;
+
+// Keep every pixel above the upper-lip edge at exactly the same UV during
+// jaw motion; inverse-scale only the lower mouth around this curved seam.
+fn lower_mouth_uv(uv: vec2<f32>, seam: vec4<f32>, curve: f32, scale: f32, depth: f32) -> vec2<f32> {
+    let t = clamp((uv.x-seam.x) / max(seam.z-seam.x,0.00001),0.0,1.0);
+    let arc = 4.0*t*(1.0-t);
+    let edge = mix(seam.y,seam.w,t) + curve*arc;
+    let dy = uv.y-edge;
+    // Stretch the oral cavity only. Below its lower edge, translate the
+    // lower lip without scaling its thickness; at the corners depth is zero.
+    let gap = depth*arc;
+    let target_gap = gap*scale;
+    let source_y = edge + min(dy,0.0)
+        + clamp(dy,0.0,target_gap)/scale + max(dy-target_gap,0.0);
+    return vec2(uv.x,source_y);
+}
 
 // Semantic masks use RGB bit labels, not alpha. Sample them without
 // filtering so adjacent layers are mutually exclusive even on seams.
@@ -49,8 +68,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let cb = textureSample(clean_to, to_sampler, clamp(ub,vec2(0.0),vec2(1.0)));
         let ma = select(0.0, ca.a, all(ua >= vec2(0.0)) && all(ua <= vec2(1.0)));
         let mb = select(0.0, cb.a, all(ub >= vec2(0.0)) && all(ub <= vec2(1.0)));
-        let la = vec2(dot(lips_from_u.xyz,vec3(in.uv,1.0)),dot(lips_from_v.xyz,vec3(in.uv,1.0)));
-        let lb = vec2(dot(lips_to_u.xyz,vec3(in.uv_b,1.0)),dot(lips_to_v.xyz,vec3(in.uv_b,1.0)));
+        let la = lower_mouth_uv(vec2(dot(lips_from_u.xyz,vec3(in.uv,1.0)),dot(lips_from_v.xyz,vec3(in.uv,1.0))),
+            lips_from_seam,lip_opening.x,lip_opening.z,lip_opening.w);
+        let lb = lower_mouth_uv(vec2(dot(lips_to_u.xyz,vec3(in.uv_b,1.0)),dot(lips_to_v.xyz,vec3(in.uv_b,1.0))),
+            lips_to_seam,lip_opening.y,lip_opening.z,lip_opening.w);
         let sa = textureSample(lips_from,from_sampler,clamp(la,vec2(0.0),vec2(1.0)));
         let sb = textureSample(lips_to,to_sampler,clamp(lb,vec2(0.0),vec2(1.0)));
         let aa = select(0.0,sa.a,all(la>=vec2(0.0)) && all(la<=vec2(1.0)));
