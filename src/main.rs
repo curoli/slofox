@@ -158,7 +158,11 @@ fn main() -> ExitCode {
             .calendar_date
             .unwrap_or_else(|| chrono::Local::now().date_naive()),
     };
-    let cartoon_models = if options.layered_avatars {
+    let cartoon_models = if options.layered_avatars && options.cartoon_avatars {
+        // Explicit local GLB startup may switch back to the current bundled
+        // layered artwork through F2, never apply its masks to custom art.
+        studio::cartoon::ModelFiles::discover(None).with_bundled_art()
+    } else if options.layered_avatars {
         studio::cartoon::ModelFiles::bundled_art_only()
     } else {
         studio::cartoon::ModelFiles::discover(options.cartoon_model_dir.as_deref())

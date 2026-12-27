@@ -4,7 +4,7 @@ A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
 Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
 OBS records the app window and the two audio channels.
 
-![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-26-new-logo.png)
+![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-27-default-layers.png)
 
 ## Cartoon avatars (default bundled artwork and optional local 3D models)
 
@@ -26,7 +26,7 @@ expansion, instancing, primitive count and the node hierarchy. Custom files
 must be regular files; validated
 bytes are snapshotted for loading, so later disk changes cannot alter them. Each requires uniquely named `EyeLeft`, `EyeRight`, `UpperLip`, `LowerLip`,
 `MouthInterior`, and `Teeth` animation pivots; optional `HairSwing` moves subtly.
-Both must load successfully before **F2 → Cartoon 3D model (prototype)** can
+Launch with `--cartoon-avatars` or an explicit `--cartoon-model-dir` to load local models. Both must load successfully before **F2 → Cartoon 3D model (prototype)** can
 switch the appearance. Missing/invalid models leave the original avatars visible.
 The setting is session-local and can also be requested at startup:
 
@@ -40,13 +40,13 @@ The experimental GLB files and original reference photographs are not included.
 
 ### Artwork-based 2.5D default
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-26-new-logo.png)
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-27-default-layers.png)
 
-![Side-angle portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-26-new-logo.png)
+![Portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-27-default-layers.png)
 
 The default artwork mode retains the 3D studio and audio pipeline, but uses
-bundled illustrated characters instead of the procedural bodies. For optional
-custom artwork, the local directory expects an `art.json` manifest (version 1) describing the normalized subject, face,
+bundled layered illustrated characters instead of the procedural bodies. For optional
+custom artwork, launch with `--cartoon-model-dir DIRECTORY`; the directory expects an `art.json` manifest (version 1) describing the normalized subject, face,
 idle mouth patch and speaking mouth patch (and optional normalized facial
 landmarks: forehead, image-left eye, image-right eye, nose, left/right mouth
 corners, chin, left/right cheeks) for left/front/right views of each
@@ -73,14 +73,13 @@ microphone threshold (`--microphone-threshold` or F2), with a lower automatic
 artwork-mode threshold. Jati’s original mouth response is unchanged. Use
 `--demo --demo-overlap` for a synthetic, simultaneous-speech demonstration.
 `--demo --demo-gaze 0.5 --portrait-preview` freezes a fractional gaze for repeatable visual regression checks (0=left, 1=front, 2=right); speech still animates independently.
-This is a limited-angle prototype, not a fully rigged 3D replacement. Artwork
-mode does not yet support independently articulated arm gestures. It is mutually
-exclusive with the GLB model mode. Disable or re-enable it with **F2 → Cartoon
-artwork (2.5D prototype)**. Launch normally or explicitly with:
+This is a limited-angle 2.5D implementation, not a fully rigged 3D replacement.
+The bundled artwork has independent forearm articulation (see below); custom artwork retains the unlayered renderer because its masks and rig are not known.
+Artwork mode is mutually exclusive with the GLB model mode. Disable or re-enable it with **F2 → Cartoon artwork (2.5D)**. Launch normally or explicitly with:
 
 ```sh
-slofox --demo --clean --cartoon-art
-````
+slofox --demo --clean
+```
 
 The generated Jati and Oli illustrations are embedded in the binary and
 licensed under MIT OR Apache-2.0, like Slofox. Original reference photographs
@@ -110,10 +109,11 @@ Close the menu before recording, as usual.
 
 ![Portrait view with winter pictures and lights](docs/portrait-preview-2026-12-24-christmas.png)
 
-## Experimental layered avatars
+## Layered avatars (default)
 
-The default illustrated avatars remain unchanged unless launched with
-`--layered-avatars`. This prototype partitions each bundled gaze drawing into
+The bundled illustrated avatars now use independent layers by default.
+The former `--layered-avatars` opt-in remains accepted for compatibility.
+Each bundled gaze drawing is partitioned into
 five exclusive semantic masks rendered as separate artwork entities: rear hair
 and ears, neck/torso/upper arms, face/front hair, and the two forearms.
 The independently registered mouth texture makes the sixth layer; it is
@@ -148,12 +148,12 @@ surface. The complete closed-to-speaking expression finishes its short
 before accepting another target; the full left-to-right transition lasts
 under a second. Forearm displacement is evaluated along the elbow-to-wrist
 axis, with the same displacement across each cross-section; distal hands
-use a rigid translation with a fixed, overlapping elbow join. All desk geometry is unchanged. This experiment is intentionally
+use a rigid translation with a fixed, overlapping elbow join. All desk geometry is unchanged. The layered rig is intentionally
 limited to small seated gestures; larger movements will need completed hidden
 artwork and more articulated parts. Some local texture stretching and existing
 gaze morph artifacts can still occur.
 
-Use `slofox --demo --layered-avatars` to try synthetic conversation without
+Use `slofox --demo` to try synthetic conversation without
 opening audio devices; `--demo-gaze 1 --demo-gesture 0|1|2` holds frontal gaze
 and resting, image-left, or image-right arm gesture respectively. Combine
 with `--demo-overlap` for concurrent mouth and gesture animation, or use
@@ -161,12 +161,12 @@ with `--demo-overlap` for concurrent mouth and gesture animation, or use
 Regenerate the authored label maps and garment underpaint with `python3 scripts/trace-cartoon-layers.py`
 and lip-only alpha textures plus neutral-mouth patches with
 `python3 scripts/pack-layered-mouths.py` (requires Pillow, NumPy and OpenCV). They are compact semantic assets, not source photos.
-The layer experiment uses only the bundled artwork and does not apply masks
+The layered rig uses only the bundled artwork and does not apply masks
 to external models.
 
-![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-wide-jaw.png)
+![Layered avatars with hands resting on the tabletop](docs/studio-preview-2026-12-27-default-layers.png)
 
-![Layer experiment with a wide mouth opening and stationary upper lip](docs/portrait-preview-2026-12-27-wide-jaw.png)
+![Layered avatars with a wide mouth opening and stationary upper lip](docs/portrait-preview-2026-12-27-default-layers.png)
 
 ## Prototype
 
@@ -306,7 +306,7 @@ For a close comparison without audio capture:
 cargo run --locked -- --demo --clean --portrait-preview
 ```
 
-![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-26-new-logo.png)
+![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-27-default-layers.png)
 
 Set the wall subtitle and calendar date with startup options, for example:
 

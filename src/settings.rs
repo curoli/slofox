@@ -90,7 +90,7 @@ impl Field {
             Self::Portrait => "Portrait framing",
             Self::Christmas => "Christmas decorations",
             Self::Cartoon => "Cartoon 3D model (prototype)",
-            Self::ArtCartoon => "Cartoon artwork (2.5D prototype)",
+            Self::ArtCartoon => "Cartoon artwork (2.5D)",
             Self::Diagnostics => "Diagnostic overlay",
             Self::Camera => "Camera angle",
         }

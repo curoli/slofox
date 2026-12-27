@@ -84,6 +84,11 @@ impl ModelFiles {
         }
     }
 
+    pub(crate) fn with_bundled_art(mut self) -> Self {
+        self.art = super::art::ArtConfig::bundled();
+        self
+    }
+
     pub(crate) fn discover(directory: Option<&Path>) -> Self {
         let default_directory = || {
             std::env::var_os("XDG_DATA_HOME")
