@@ -138,8 +138,9 @@ For the sixth layer, six tightly masked speaking textures exclude extraneous
 cheek and hair pixels. A source-registered inpainted skin patch suppresses
 the original resting lips, including their corners, and the active lip
 texture is mapped into that same face UV coordinate system. Both source
-gaze expressions are composited before the gaze blend. The upper lip and nose remain anchored while the lower jaw and chin
-move locally. The mouth texture expands only below the upper-lip seam,
+gaze expressions are composited before the gaze blend. The upper lip and nose remain anchored while the lower jaw moves across its full visible width,
+with the greatest travel at the chin and progressively less toward the jaw joints.
+The mouth texture expands only below the upper-lip seam,
 scaling the opening without stretching the lower lip itself. The face mesh
 and lip texture remain registered, so lips cannot detach as a separate
 surface. The complete closed-to-speaking expression finishes its short
@@ -163,9 +164,9 @@ and lip-only alpha textures plus neutral-mouth patches with
 The layer experiment uses only the bundled artwork and does not apply masks
 to external models.
 
-![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-local-jaw.png)
+![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-wide-jaw.png)
 
-![Layer experiment with a wide mouth opening and stationary upper lip](docs/portrait-preview-2026-12-27-local-jaw.png)
+![Layer experiment with a wide mouth opening and stationary upper lip](docs/portrait-preview-2026-12-27-wide-jaw.png)
 
 ## Prototype
 

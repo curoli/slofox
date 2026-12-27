@@ -1402,21 +1402,23 @@ fn idle_speech_corners(host: usize, key: usize) -> [Vec2; 2] {
 // interpolated triangle cannot drag the upper lip or the nose down.
 // Increase toward the chin; then ease locally back to the fixed neck.
 fn layered_jaw_weight(spec: &ViewSpec, corners: [Vec2; 2], uv: Vec2, column: usize) -> f32 {
-    let center = (corners[0].x + corners[1].x) * 0.5;
-    let xmask = 1.0
-        - smoothstep(
-            ((uv.x - center).abs() - spec.face.width() * 0.16) / (spec.face.width() * 0.34),
-        );
     let pinned =
         corners[0].y.max(corners[1].y) + 0.009 + spec.bounds.height() / GRID as f32 + 0.006;
     let lower = smoothstep((uv.y - pinned) / 0.019);
     let neck = 1.0 - smoothstep((uv.y - spec.face.bottom) / 0.030);
-    let skin = if column > SKIN_LEFT && column < SKIN_RIGHT {
-        smoothstep((column - SKIN_LEFT).min(SKIN_RIGHT - column) as f32 / 3.0)
-    } else {
-        0.0
-    };
-    xmask * lower * neck * skin
+    // The authored inner guides follow the visible face at every height
+    // and gaze angle. Move the complete mandible across that band, rather
+    // than pulling only the tissue around the mouth. Taper just outside the
+    // skin/hair interface so the jaw contour stays continuous with adjacent
+    // hair, and keep the far hair silhouette stationary.
+    let outside = (SKIN_LEFT.saturating_sub(column)).max(column.saturating_sub(SKIN_RIGHT));
+    let jaw_width = 1.0 - smoothstep(outside as f32 / 3.0);
+    // Approximate the projected rotation about the two temporomandibular
+    // joints: maximum travel at the chin, less toward the lateral ramus.
+    let across =
+        ((column as f32 - SKIN_LEFT as f32) / (SKIN_RIGHT - SKIN_LEFT) as f32).clamp(0.0, 1.0);
+    let lateral = 0.62 + 0.38 * (1.0 - (2.0 * across - 1.0).powi(2));
+    lower * neck * jaw_width * lateral
 }
 
 // The upper edge of the opening dips slightly between the commissures.
@@ -2220,10 +2222,33 @@ mod tests {
                         "upper lip moves: {host}, {key}, {t}"
                     );
                 }
-                assert!(
-                    at(spec.landmarks[6]) > 0.35,
-                    "chin must move: {host}, {key}"
-                );
+                let chin = spec.landmarks[6];
+                let chin_weight = at(chin);
+                assert!(chin_weight > 0.35, "chin must move: {host}, {key}");
+                // Compare rasterized displacement along the actual skin band
+                // at chin height: both jaw margins should follow the chin,
+                // including the skin/hair interface, not remain pinned.
+                let inner = spec.contour.as_ref().unwrap().inner.as_ref().unwrap();
+                let row = (chin.y - spec.bounds.top) / spec.bounds.height() * GRID as f32;
+                let lo = row.floor() as usize;
+                let t = row.fract();
+                let left = inner[lo][0] * (1.0 - t) + inner[lo + 1][0] * t;
+                let right = inner[lo][1] * (1.0 - t) + inner[lo + 1][1] * t;
+                let across = |fraction| at(Vec2::new(left + (right - left) * fraction, chin.y));
+                let center_weight = across(0.5);
+                for margin in [0.0, 1.0] {
+                    let edge_weight = across(margin);
+                    assert!(
+                        edge_weight >= center_weight * 0.55 && edge_weight <= center_weight * 0.75,
+                        "jaw margins must move, but less than the center: {host}, {key}, {margin}: {edge_weight}/{center_weight}"
+                    );
+                }
+                assert!(across(0.0) < across(0.1) && across(0.1) < across(0.25));
+                assert!(across(0.25) < center_weight && across(0.75) < center_weight);
+                assert!(across(1.0) < across(0.9) && across(0.9) < across(0.75));
+                for col in [0, 1, SKIN_LEFT - 3, SKIN_RIGHT + 3, GRID - 1, GRID] {
+                    assert_eq!(weights[lo * (GRID + 1) + col], 0.0);
+                }
             }
         }
     }
