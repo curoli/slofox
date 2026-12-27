@@ -61,9 +61,18 @@ pub struct Options {
         default_value_if("cartoon_avatars", "true", "false"),
         default_value_if("classic_avatars", "true", "false"),
         conflicts_with_all = ["cartoon_avatars", "classic_avatars"],
-        help = "Use the bundled artwork-based 2.5D avatars (default)"
+        help = "Use the illustrated 2.5D avatars (layered bundled artwork by default)"
     )]
     pub cartoon_art: bool,
+    // Keep the former opt-in spelling as a compatibility alias. The shared
+    // rig is now the default whenever we use the exact bundled drawings;
+    // custom artwork has no compatible semantic masks.
+    #[arg(long, default_value_t = true, default_value_if("cartoon_model_dir", clap::builder::ArgPredicate::IsPresent, "false"), conflicts_with_all = ["classic_avatars", "cartoon_avatars", "cartoon_model_dir"], help = "Use the bundled layered illustrated avatars (default)")]
+    pub layered_avatars: bool,
+    #[arg(long, requires = "demo", conflicts_with_all = ["classic_avatars", "cartoon_avatars", "cartoon_model_dir"], value_parser = demo_gaze, help = "Freeze gesture intensity (0=rest, 1=left arm, 2=right arm)")]
+    pub demo_gesture: Option<f32>,
+    #[arg(long, requires = "demo", conflicts_with_all = ["classic_avatars", "cartoon_avatars", "cartoon_model_dir"], value_parser = demo_jaw, help = "Freeze both mouths for visual QA (0=closed, 1=open)")]
+    pub demo_jaw: Option<f32>,
     #[arg(
         long,
         value_name = "DIRECTORY",
@@ -186,6 +195,15 @@ fn demo_gaze(value: &str) -> Result<f32, String> {
     }
 }
 
+fn demo_jaw(value: &str) -> Result<f32, String> {
+    let number: f32 = value.parse().map_err(|_| "expected a number")?;
+    if number.is_finite() && (0.0..=1.0).contains(&number) {
+        Ok(number)
+    } else {
+        Err("expected a jaw opening between 0 and 1".into())
+    }
+}
+
 fn positive_float(value: &str) -> Result<f32, String> {
     let number: f32 = value.parse().map_err(|_| "expected a number")?;
     if number.is_finite() && number > 0.0 {
@@ -231,9 +249,91 @@ mod tests {
         assert!(Options::try_parse_from(["slofox", "--demo-gaze", "0.5"]).is_err());
     }
     #[test]
+    fn fixed_jaw_requires_layered_demo_and_valid_range() {
+        for value in ["0", "0.85", "1"] {
+            let args = ["slofox", "--demo", "--layered-avatars", "--demo-jaw", value];
+            assert!(Options::try_parse_from(args).is_ok());
+        }
+        for args in [
+            vec!["slofox", "--layered-avatars", "--demo-jaw", "1"],
+            vec!["slofox", "--demo", "--classic-avatars", "--demo-jaw", "1"],
+            vec![
+                "slofox",
+                "--demo",
+                "--cartoon-model-dir",
+                "custom",
+                "--demo-jaw",
+                "1",
+            ],
+            vec!["slofox", "--demo", "--layered-avatars", "--demo-jaw", "1.1"],
+            vec!["slofox", "--demo", "--layered-avatars", "--demo-jaw", "NaN"],
+        ] {
+            assert!(Options::try_parse_from(args).is_err());
+        }
+    }
+
+    #[test]
+    fn layers_are_default_and_demo_pose_is_guarded() {
+        assert!(Options::parse_from(["slofox"]).layered_avatars);
+        assert!(!Options::parse_from(["slofox", "--cartoon-model-dir", "custom"]).layered_avatars);
+        let default_demo = Options::try_parse_from([
+            "slofox",
+            "--demo",
+            "--demo-gesture",
+            "1",
+            "--demo-jaw",
+            "0.85",
+        ])
+        .unwrap();
+        assert!(default_demo.layered_avatars && default_demo.cartoon_art);
+        assert_eq!(default_demo.demo_gesture, Some(1.0));
+        assert_eq!(default_demo.demo_jaw, Some(0.85));
+        let options = Options::try_parse_from([
+            "slofox",
+            "--demo",
+            "--layered-avatars",
+            "--demo-gesture",
+            "1",
+        ])
+        .unwrap();
+        assert!(options.layered_avatars && options.cartoon_art);
+        assert_eq!(options.demo_gesture, Some(1.0));
+        for args in [
+            vec!["slofox", "--layered-avatars", "--classic-avatars"],
+            vec![
+                "slofox",
+                "--layered-avatars",
+                "--cartoon-model-dir",
+                "custom",
+            ],
+            vec!["slofox", "--layered-avatars", "--demo-gesture", "1"],
+            vec![
+                "slofox",
+                "--demo",
+                "--cartoon-avatars",
+                "--demo-gesture",
+                "1",
+            ],
+            vec![
+                "slofox",
+                "--demo",
+                "--layered-avatars",
+                "--demo-gesture",
+                "3",
+            ],
+        ] {
+            assert!(Options::try_parse_from(args).is_err());
+        }
+    }
+    #[test]
     fn cartoon_art_is_default_with_exclusive_classic_and_external_modes() {
         let defaults = Options::parse_from(["slofox"]);
-        assert!(defaults.cartoon_art && !defaults.cartoon_avatars && !defaults.classic_avatars);
+        assert!(
+            defaults.cartoon_art
+                && defaults.layered_avatars
+                && !defaults.cartoon_avatars
+                && !defaults.classic_avatars
+        );
         let classic = Options::parse_from(["slofox", "--classic-avatars"]);
         assert!(!classic.cartoon_art && !classic.cartoon_avatars && classic.classic_avatars);
         let rig = Options::parse_from(["slofox", "--cartoon-avatars"]);

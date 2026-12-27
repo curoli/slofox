@@ -8,12 +8,87 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var from_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var to_image: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var to_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var<uniform> layer: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var mask_from: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var mask_to: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var front_image: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var front_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var front_mask: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var clean_from: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var clean_to: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(113) var<uniform> clean_from_rect: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(114) var<uniform> clean_to_rect: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(115) var lips_from: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(116) var lips_to: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(117) var<uniform> lips_from_u: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(118) var<uniform> lips_from_v: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(119) var<uniform> lips_to_u: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(120) var<uniform> lips_to_v: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(121) var<uniform> lips_from_seam: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(122) var<uniform> lips_to_seam: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(123) var<uniform> lip_opening: vec4<f32>;
+
+// Keep every pixel above the upper-lip edge at exactly the same UV during
+// jaw motion; inverse-scale only the lower mouth around this curved seam.
+fn lower_mouth_uv(uv: vec2<f32>, seam: vec4<f32>, curve: f32, scale: f32, depth: f32) -> vec2<f32> {
+    let t = clamp((uv.x-seam.x) / max(seam.z-seam.x,0.00001),0.0,1.0);
+    let arc = 4.0*t*(1.0-t);
+    let edge = mix(seam.y,seam.w,t) + curve*arc;
+    let dy = uv.y-edge;
+    // Stretch the oral cavity only. Below its lower edge, translate the
+    // lower lip without scaling its thickness; at the corners depth is zero.
+    let gap = depth*arc;
+    let target_gap = gap*scale;
+    let source_y = edge + min(dy,0.0)
+        + clamp(dy,0.0,target_gap)/scale + max(dy-target_gap,0.0);
+    return vec2(uv.x,source_y);
+}
+
+// Semantic masks use RGB bit labels, not alpha. Sample them without
+// filtering so adjacent layers are mutually exclusive even on seams.
+fn label(tex: texture_2d<f32>, uv: vec2<f32>) -> u32 {
+    let size = textureDimensions(tex);
+    let pos = min(vec2<u32>(clamp(uv,vec2(0.0),vec2(1.0))*vec2<f32>(size)), size - vec2<u32>(1u));
+    let c = textureLoad(tex,vec2<i32>(pos),0).rgb;
+    return select(0u,1u,c.r > 0.5) + select(0u,2u,c.g > 0.5) + select(0u,4u,c.b > 0.5);
+}
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    let a = textureSample(from_image, from_sampler, in.uv);
-    let b = textureSample(to_image, to_sampler, in.uv_b);
+    var a = textureSample(from_image, from_sampler, in.uv);
+    var b = textureSample(to_image, to_sampler, in.uv_b);
+    // Composite the speaking lips into each source face BEFORE the gaze
+    // blend. A separate displaced mesh cannot leave an unattached corner.
+    // Fade once between the complete closed and open expressions, not once
+    // for the neutral skin and again for the moving mouth.
+    if layer.x == 3.0 && layer.y > 0.0 {
+        let ua = (in.uv - clean_from_rect.xy) / clean_from_rect.zw;
+        let ub = (in.uv_b - clean_to_rect.xy) / clean_to_rect.zw;
+        let ca = textureSample(clean_from, from_sampler, clamp(ua,vec2(0.0),vec2(1.0)));
+        let cb = textureSample(clean_to, to_sampler, clamp(ub,vec2(0.0),vec2(1.0)));
+        let ma = select(0.0, ca.a, all(ua >= vec2(0.0)) && all(ua <= vec2(1.0)));
+        let mb = select(0.0, cb.a, all(ub >= vec2(0.0)) && all(ub <= vec2(1.0)));
+        let la = lower_mouth_uv(vec2(dot(lips_from_u.xyz,vec3(in.uv,1.0)),dot(lips_from_v.xyz,vec3(in.uv,1.0))),
+            lips_from_seam,lip_opening.x,lip_opening.z,lip_opening.w);
+        let lb = lower_mouth_uv(vec2(dot(lips_to_u.xyz,vec3(in.uv_b,1.0)),dot(lips_to_v.xyz,vec3(in.uv_b,1.0))),
+            lips_to_seam,lip_opening.y,lip_opening.z,lip_opening.w);
+        let sa = textureSample(lips_from,from_sampler,clamp(la,vec2(0.0),vec2(1.0)));
+        let sb = textureSample(lips_to,to_sampler,clamp(lb,vec2(0.0),vec2(1.0)));
+        let aa = select(0.0,sa.a,all(la>=vec2(0.0)) && all(la<=vec2(1.0)));
+        let ab = select(0.0,sb.a,all(lb>=vec2(0.0)) && all(lb<=vec2(1.0)));
+        let talking_a = mix(mix(a.rgb,ca.rgb,ma),sa.rgb,aa);
+        let talking_b = mix(mix(b.rgb,cb.rgb,mb),sb.rgb,ab);
+        a = vec4(mix(a.rgb,talking_a,layer.y),a.a);
+        b = vec4(mix(b.rgb,talking_b,layer.y),b.a);
+    }
     let blend = clamp(params.x, 0.0, 1.0);
+    if layer.x > 0.5 {
+        // Every layer sees the same partition at a given interpolated gaze;
+        // it cannot draw a second copy of the other layer's pixels.
+        let gaze_id = select(label(mask_from,in.uv),label(mask_to,in.uv_b),blend >= 0.5);
+        let id = select(label(front_mask,in.color.rg),gaze_id,in.color.b >= 0.5);
+        if id != u32(layer.x) { discard; }
+    }
     // High-contrast features that differ after geometric registration should
     // not produce an equal-strength double exposure. Preserve the frontal
     // drawing's detail where the textures disagree; both endpoints still
@@ -23,8 +98,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let favored = select(1.0 - pow(1.0 - blend, 5.0), pow(blend, 5.0), params.w > 0.5);
     let interior = min(a.a, b.a);
     let color_blend = mix(blend, favored, params.z * conflict * interior);
-    let mixed = mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), color_blend);
-    let alpha = mix(mixed.a, min(a.a, b.a), params.z * 0.95 * 4.0 * blend * (1.0 - blend));
+    var mixed = mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), color_blend);
+    var alpha = mix(mixed.a, min(a.a, b.a), params.z * 0.95 * 4.0 * blend * (1.0 - blend));
+    if layer.x > 0.5 {
+        // Use the original frontal texture with its own registered UVs for
+        // the anchored torso and arms. Blend through the neck into gaze art.
+        let front = textureSample(front_image,front_sampler,in.color.rg);
+        // The entire lip area of the face uses its current gaze art, not
+        // a residual frontal closed mouth in the shoulder crossfade.
+        let face_head = select(0.0,1.0-smoothstep(0.35,0.41,in.color.g),layer.x==3.0);
+        let head = max(clamp(in.color.b,0.0,1.0),face_head);
+        mixed = mix(vec4(front.rgb*front.a,front.a),mixed,head);
+        alpha = mix(front.a,alpha,head);
+    }
     let opacity = clamp(params.y, 0.0, 1.0) * in.color.a;
     let color = vec4(mixed.rgb / max(mixed.a, 0.00001), alpha * opacity);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
