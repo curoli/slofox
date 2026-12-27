@@ -118,13 +118,18 @@ five exclusive semantic masks rendered as separate artwork entities: rear hair
 and ears, neck/torso/upper arms, face/front hair, and the two forearms.
 The existing independent mouth overlay makes the sixth layer.
 
-The original art is not repainted. Only visible pixels are segmented;
-occluded clothing, hair and arm surfaces do not exist yet. For this reason,
-the cutouts share their triangulation and elbow attachment points.
+The original gaze artwork remains unchanged. The frontal semantic maps use
+native image resolution to retain small finger and nail contours. A separate
+underpaint texture and overlapping torso mask extend only the small garment
+areas concealed by the forearms and the lower cut edge. The cutouts share
+their triangulation and elbow attachment points; the underpaint does not
+supply arbitrary hidden hair or anatomy.
 Each forearm has a separate audio-driven elbow/wrist deformation, with a slow
 envelope and anchored shoulders. A separate forearm mesh places the sampled
-distal hand points above and in front of the tabletop's rear edge in world
-space, without dragging the cut-off garment onto the desk. The torso stays
+distal hand points on the tabletop in world space at rest (3 mm clearance
+for rendering), and raises only the gesturing hand according to its drive.
+The correction is a rigid distal translation in both directions, without
+dragging the cut-off garment onto the desk. The torso stays
 behind the edge and retains its frontal shape and texture through head turns.
 The speaking overlay has explicit transparent draw priority over the body
 layers. Six lip-only alpha textures retain the original artwork's mouth
@@ -144,15 +149,15 @@ opening audio devices; `--demo-gaze 1 --demo-gesture 0|1|2` holds frontal gaze
 and resting, image-left, or image-right arm gesture respectively. Combine
 with `--demo-overlap` for concurrent mouth and gesture animation, or use
 `--demo-jaw 0.85` to hold both mouths open for a reproducible visual check.
-Regenerate the authored label maps with `python3 scripts/trace-cartoon-layers.py`
+Regenerate the authored label maps and garment underpaint with `python3 scripts/trace-cartoon-layers.py`
 and lip-only alpha textures with `python3 scripts/pack-layered-mouths.py`
 (requires Pillow). They are compact semantic assets, not source photos.
 The layer experiment uses only the bundled artwork and does not apply masks
 to external models.
 
-![Layer experiment with both speaking mouths and supported hands](docs/studio-preview-2026-12-26-layered-registered-mouths.png)
+![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-layered-table-rest.png)
 
-![Layer experiment from the side with an independent forearm gesture](docs/portrait-preview-2026-12-26-layered-registered-mouths.png)
+![Layer experiment from the side with an independent forearm gesture](docs/portrait-preview-2026-12-27-layered-table-rest.png)
 
 ## Prototype
 

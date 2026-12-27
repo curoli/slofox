@@ -171,6 +171,25 @@ const BUNDLED_LAYER_MOUTHS: [(&str, &[u8]); 6] = [
         include_bytes!("../../assets/avatars/cartoon/oli-art-right-layer-mouth.png"),
     ),
 ];
+// Underpaint only the narrow, formerly hidden clothing under the forearms.
+const BUNDLED_TORSO_UNDERPAINT: [(&str, &[u8]); 4] = [
+    (
+        "jati-art-front-underpaint.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-front-underpaint.png"),
+    ),
+    (
+        "jati-art-front-underpaint-mask.png",
+        include_bytes!("../../assets/avatars/cartoon/jati-art-front-underpaint-mask.png"),
+    ),
+    (
+        "oli-art-front-underpaint.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-front-underpaint.png"),
+    ),
+    (
+        "oli-art-front-underpaint-mask.png",
+        include_bytes!("../../assets/avatars/cartoon/oli-art-front-underpaint-mask.png"),
+    ),
+];
 const BUNDLED_PREFIX: &str = "embedded://slofox/cartoon/";
 const BLEND_SHADER: &str = "embedded://slofox/cartoon/art_blend.wgsl";
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -217,6 +236,7 @@ pub(crate) fn register_bundled_art(app: &mut App) {
         .into_iter()
         .chain(BUNDLED_MASKS)
         .chain(BUNDLED_LAYER_MOUTHS)
+        .chain(BUNDLED_TORSO_UNDERPAINT)
     {
         let asset_path = Path::new("slofox/cartoon").join(name);
         registry.insert_asset(
@@ -851,6 +871,21 @@ pub(super) fn spawn_host(
             m.extension.mask_to = mask.clone();
             m.extension.front_image = views[center_view].idle_image.clone();
             m.extension.front_mask = mask.clone();
+            if i == 1 {
+                m.extension.front_image = server.load(format!(
+                    "{BUNDLED_PREFIX}{}-art-front-underpaint.png",
+                    NAMES[index]
+                ));
+                m.extension.front_mask = server.load(format!(
+                    "{BUNDLED_PREFIX}{}-art-front-underpaint-mask.png",
+                    NAMES[index]
+                ));
+            }
+            // The complete hand (including its thin antialiased edge)
+            // must composite over the clothing underpaint, not behind it.
+            if i >= 3 {
+                m.base.depth_bias = 0.25;
+            }
             material
         });
         let arm_mesh = arm_mesh.expect("layered artwork has a forearm mesh");
@@ -1019,8 +1054,7 @@ fn forearm_point(point: Vec2, elbow: Vec2, side: usize, drive: f32) -> Vec3 {
     let shift = elbow_shift(point, elbow, direction, drive);
     // Keep the entire hand in one small translational gesture instead of
     // twisting individual fingers with a varying per-vertex rotation.
-    let moved =
-        point + shift + Vec2::new(-direction * 0.012 * drive, 0.038 + 0.045 * drive) * weight;
+    let moved = point + shift + Vec2::new(-direction * 0.012 * drive, 0.028 * drive) * weight;
     // Forward at the wrist, anchored at the elbow behind the desk.
     moved.extend(0.14 * weight)
 }
@@ -1107,10 +1141,15 @@ impl TableSupport {
                 min_y = min_y.min(p.y);
                 min_z = min_z.min(p.z);
             }
+            // The bottom of each painted hand is the contact landmark.
+            // Correct in both directions: the old positive-only clearance
+            // caused raised hands even at zero engagement. A small motion
+            // is allowed above the tabletop only during a gesture.
+            let contact = super::DESK_SURFACE_Y + 0.003 + 0.035 * drives[side];
             world.transform_vector3(local_shift)
                 + Vec3::new(
                     0.0,
-                    (super::DESK_SURFACE_Y + 0.025 - min_y).max(0.0),
+                    contact - min_y,
                     (super::desk::BACK_EDGE_Z + 0.035 - min_z).max(0.0),
                 )
         });
@@ -1133,6 +1172,9 @@ impl TableSupport {
         let clearance = smoothstep((p.y - super::DESK_SURFACE_Y - 0.015) / 0.10);
         let back = super::desk::BACK_EDGE_Z - 0.015;
         p.z -= (p.z - back).max(0.0) * (1.0 - clearance);
+        // Hide the painted horizontal garment cut below the tabletop even
+        // when seen obliquely; leave the wrist and upper body joined.
+        p.y -= 0.075 * (1.0 - clearance);
         self.inverse.transform_point3(p)
     }
 
@@ -1152,7 +1194,7 @@ impl TableSupport {
             let segment = self.wrists[side] - elbow;
             let t = (rest - elbow).dot(segment) / segment.length_squared().max(1e-6);
             let d = rest.distance(elbow + segment * t.clamp(0.0, 1.0));
-            let width = 1.0 - smoothstep((d - 0.15) / 0.12);
+            let width = 1.0 - smoothstep((d - 0.17) / 0.10);
             let weight = smoothstep(t / 0.82) * width;
             if weight > best.0 {
                 best = (weight, side);
@@ -1428,6 +1470,19 @@ pub(crate) fn update(
         let mut failed = false;
         for (_, _, _, rig) in &q.roots {
             roots += 1;
+            if let Some(layered) = &rig.layered {
+                if let Some(material) = materials.get(&layered.materials[1]) {
+                    for id in [
+                        material.extension.front_image.id(),
+                        material.extension.front_mask.id(),
+                    ] {
+                        ready &= server.is_loaded_with_dependencies(id);
+                        failed |= matches!(server.load_state(id), LoadState::Failed(_));
+                    }
+                } else {
+                    ready = false;
+                }
+            }
             for v in &rig.views {
                 for id in [v.idle_image.id(), v.mouth_image.id()]
                     .into_iter()
@@ -1622,7 +1677,7 @@ pub(crate) fn update(
                     // elbow interface, not just a circular neighborhood.
                     // Only below the wrist level do the hand and concealed
                     // garment use separate positions.
-                    let join = smoothstep((rest.y - 0.105) / 0.055);
+                    let join = smoothstep((rest.y - 0.075) / 0.035);
                     *p = support
                         .torso_point(attached)
                         .lerp(arm_point, join)
@@ -1762,11 +1817,23 @@ mod tests {
         let head = Vec2::new(0.1, 1.0);
         let target = head + Vec2::X * 0.1;
         assert_eq!(anchored_body_rest(head, target), target);
-        assert!(
-            BUNDLED_MASKS
-                .iter()
-                .all(|(_, bytes)| png_header_dimensions(bytes) == Some((768, 768)))
-        );
+        for (name, bytes) in BUNDLED_MASKS {
+            let expected = if name.contains("-front-") {
+                let source = name.replace("-layers.png", "-idle.png");
+                png_header_dimensions(BUNDLED_PNGS.iter().find(|(n, _)| *n == source).unwrap().1)
+            } else {
+                Some((768, 768))
+            };
+            assert_eq!(png_header_dimensions(bytes), expected);
+        }
+        for (name, bytes) in BUNDLED_TORSO_UNDERPAINT {
+            let prefix = name.split("-underpaint").next().unwrap();
+            let source = format!("{prefix}-idle.png");
+            assert_eq!(
+                png_header_dimensions(bytes),
+                png_header_dimensions(BUNDLED_PNGS.iter().find(|(n, _)| *n == source).unwrap().1)
+            );
+        }
     }
     #[test]
     fn forearm_stays_attached_and_moves_independently() {
@@ -1813,15 +1880,21 @@ mod tests {
                 let world = host.compute_affine() * root.compute_affine();
                 for drives in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 0.5], [1.0, 1.0]] {
                     let support = TableSupport::new(world, elbows, wrists, drives);
-                    for side in 0..2 {
+                    for (side, drive) in drives.iter().enumerate() {
                         for dx in [-0.035, 0.0, 0.035] {
                             let uv = Vec2::new(wrist_uv(index, side, 2).x + dx, view.bounds.bottom);
                             let point = fitted(view, uv);
                             let p = world.transform_point3(support.point(point));
                             assert!(
-                                p.y >= super::super::DESK_SURFACE_Y + 0.007,
+                                p.y >= super::super::DESK_SURFACE_Y + 0.001,
                                 "host {index}, yaw {yaw}, hand {side}: {p:?}"
                             );
+                            if *drive == 0.0 {
+                                assert!(
+                                    (p.y - super::super::DESK_SURFACE_Y - 0.003).abs() < 0.005,
+                                    "resting host {index}, yaw {yaw}, hand {side}: {p:?}"
+                                );
+                            }
                             assert!(
                                 p.z >= super::super::desk::BACK_EDGE_Z + 0.034,
                                 "host {index}, yaw {yaw}, hand {side}: {p:?}"
@@ -1833,6 +1906,7 @@ mod tests {
                     for x in [-0.35, -0.15, 0.0, 0.15, 0.35] {
                         let torso = world.transform_point3(support.torso_point(Vec2::new(x, 0.02)));
                         assert!(torso.z < super::super::desk::BACK_EDGE_Z - 0.014);
+                        assert!(torso.y < super::super::DESK_SURFACE_Y - 0.10);
                     }
                     let face = Vec3::new(0.0, 1.0, 0.0);
                     assert!((support.point(face.truncate()) - face).length() < 1e-5);

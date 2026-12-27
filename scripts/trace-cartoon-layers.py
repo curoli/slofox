@@ -9,6 +9,7 @@ region after the torso, face, and forearms are identified.
 import json
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
+from bisect import bisect_left
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets/avatars/cartoon"
@@ -71,16 +72,20 @@ OLI_EXTREME = {
  ]
 }
 
-def polygon(draw, coords, label):
-    draw.polygon([(round(x*(SIZE-1)),round(y*(SIZE-1))) for x,y in coords],fill=COLORS[label])
+def polygon(draw, coords, label, size):
+    w,h=size
+    draw.polygon([(round(x*(w-1)),round(y*(h-1))) for x,y in coords],fill=COLORS[label])
 
 def mask(who, view, spec):
-    image=Image.new("RGB",(SIZE,SIZE),COLORS[1])
+    origin = Image.open(ASSETS/f"{who}-art-{view}-idle.png").convert("RGBA")
+    size = origin.size if view == "front" else (SIZE,SIZE)
+    width,height = size
+    image=Image.new("RGB",size,COLORS[1])
     d=ImageDraw.Draw(image)
     torso=TORSO[who]
     if who=="oli" and view=="right":
         torso=[(x+.035 if y>.44 else x+.045,y) for x,y in torso]
-    polygon(d,torso,2)
+    polygon(d,torso,2,size)
     left,chin,right,hl,hr=FACE[who][view]
     ychin=spec["landmarks"][6][1]
     # The front of the hair includes the crown and hairline. Keep lower locks
@@ -88,27 +93,27 @@ def mask(who, view, spec):
     polygon(d,[(hl-.025,0),(hr+.033,0),(hr+.018,.16),(right+.018,.235),
                (right,.305),(chin+.055,ychin-.024),(chin+.016,ychin+.008),
                (chin-.035,ychin+.008),(left,.322),(left-.023,.257),
-               (hl-.005,.17)],3)
+               (hl-.005,.17)],3,size)
     for i,coords in enumerate(OLI_EXTREME.get(view,ARMS[who]) if who=="oli" else ARMS[who]):
-        polygon(d,coords,4+i)
+        polygon(d,coords,4+i,size)
     # Refine the manually drawn regions with color only at the clothing
     # boundary. This does not alter the art; it keeps a red skirt or dark
     # trousers from moving with a hand where the two overlap.
-    source = Image.open(ASSETS/f"{who}-art-{view}-idle.png").convert("RGBA").resize((SIZE,SIZE), Image.Resampling.BILINEAR)
+    source = origin.resize(size, Image.Resampling.BILINEAR)
     mask_pixels, art_pixels = image.load(), source.load()
     # A two-pixel halo retains the darker nail/antialias fringe around the
     # fingertips when the hand mesh moves independently from the torso.
     # Restrict this to the distal portion, where there is no face or hair.
-    skin_outline = Image.new("L", (SIZE, SIZE))
+    skin_outline = Image.new("L", size)
     skin_outline.putdata([
         255 if a >= 24 and r > 90 and r > g + 22 and g > b + 8 else 0
         for r, g, b, a in source.getdata()
     ])
-    skin_outline = skin_outline.filter(ImageFilter.MaxFilter(5)).load()
-    for y in range(SIZE):
-        vy = y/(SIZE-1)
-        for x in range(SIZE):
-            vx = x/(SIZE-1)
+    skin_outline = skin_outline.filter(ImageFilter.MaxFilter(7 if view == "front" else 5)).load()
+    for y in range(height):
+        vy = y/(height-1)
+        for x in range(width):
+            vx = x/(width-1)
             r,g,b,a = art_pixels[x,y]
             if a < 24:
                 continue
@@ -128,6 +133,9 @@ def mask(who, view, spec):
                 if vy < .87 and vx > .70:
                     mask_pixels[x,y] = COLORS[5]
                     continue
+            if who == "oli" and view == "front" and vy > .94 and ((.24 < vx < .435) or (.65 < vx < .835)) and max(r,g,b) >= 70:
+                mask_pixels[x,y] = COLORS[4 if vx < .53 else 5]
+                continue
             if vy > (.86 if who == "jati" else .90) and skin_outline[x,y]:
                 # All fingertip pixels, including the fine edge, follow
                 # their own hand instead of being stranded in the clothing.
@@ -138,7 +146,12 @@ def mask(who, view, spec):
                 if who=="jati" and (g < 77 and r > g*1.60):
                     mask_pixels[x,y] = COLORS[2]
                 elif who=="oli" and vy > .88 and not skin:
-                    mask_pixels[x,y] = COLORS[2]
+                    # At the frontal fingertips the nails and dark folds
+                    # must remain part of the original hand even when they
+                    # fall outside a skin-color threshold. Exclude only
+                    # genuinely dark waistband pixels, not shaded skin.
+                    if view != "front" or max(r,g,b) < 70:
+                        mask_pixels[x,y] = COLORS[2]
             elif label==COLORS[1] and skin and vy > .387:
                 # The neck, shoulder, and exposed arm must stay on the
                 # torso, not leave thin skin ribbons on the rear hair.
@@ -149,11 +162,64 @@ def mask(who, view, spec):
                     mask_pixels[x,y] = COLORS[1]
     return image
 
+def torso_underpaint(who, mask_image):
+    """Extend only the hidden garment behind the lower cut and hands.
+
+    All existing visible non-arm pixels stay byte-identical. Use the nearest
+    actual garment color in each scanline, never copy a hand into the torso.
+    The modest overlap is under the separate forearm layers, so no extra skin
+    edges are fabricated. The lower edge remains occluded by the desk.
+    """
+    source=Image.open(ASSETS/f"{who}-art-front-idle.png").convert("RGBA")
+    paint=source.copy()
+    labels=mask_image.copy()
+    w,h=source.size
+    src=source.load(); dst=paint.load(); out=labels.load(); lab=mask_image.load()
+    # Authored garment edges from the original frontal waist/silhouette.
+    control = [(0.84,.39,.66),(.90,.32,.71),(.969,.255,.775),(.984,.255,.775)] if who=="jati" else [(0.88,.315,.655),(.91,.315,.665),(.966,.30,.680),(.990,.30,.680)]
+    def limits(v):
+        for (a,l0,r0),(b,l1,r1) in zip(control,control[1:]):
+            if v<=b:
+                t=max(0,min(1,(v-a)/(b-a)))
+                return l0+(l1-l0)*t, r0+(r1-r0)*t
+        return control[-1][1:]
+    last=None
+    for y in range(round(control[0][0]*(h-1)),round(control[-1][0]*(h-1))+1):
+        v=y/(h-1); l,r=limits(v); xa,xb=round(l*(w-1)),round(r*(w-1))
+        # choose only opaque garment pixels, not antialiased cut or skin
+        good=[]
+        for x in range(xa,xb+1):
+            R,G,B,A=src[x,y]
+            garment = (R>G*1.45 and G<100) if who=="jati" else ((max(R,G,B)<105) if v>.91 else (lab[x,y]==COLORS[2]))
+            if A>245 and lab[x,y]==COLORS[2] and garment: good.append(x)
+        if good: last=(y,good)
+        if not last: continue
+        yy,good=last
+        for x in range(xa,xb+1):
+            # Keep all original visible torso/hair pixels; fill only hidden
+            # arm regions and the narrow gap below the painted garment hem.
+            alpha=src[x,y][3]
+            # Natural open spaces between the elbow and waist must stay
+            # open. Extend transparent pixels only beyond the lower hem,
+            # near its center, not sideways across an exposed silhouette.
+            hidden=lab[x,y] in (COLORS[4],COLORS[5]) and alpha>=24
+            below_hem=alpha<220 and v>(.966 if who=="jati" else .974) and (.32<x/(w-1)<.70 if who=="jati" else .34<x/(w-1)<.655)
+            if not (hidden or below_hem): continue
+            k=bisect_left(good,x)
+            xx=min(good[max(0,k-1):min(len(good),k+1)], key=lambda p:abs(p-x))
+            R,G,B,_=src[xx,yy]
+            dst[x,y]=(R,G,B,255)
+            out[x,y]=COLORS[2]
+    paint.save(ASSETS/f"{who}-art-front-underpaint.png",optimize=True)
+    labels.save(ASSETS/f"{who}-art-front-underpaint-mask.png",optimize=True)
+
 def main():
     manifest=json.loads((ASSETS/"art.json").read_text())
     for who,views in manifest["hosts"].items():
         for view,spec in views.items():
             output=ASSETS/f"{who}-art-{view}-layers.png"
-            mask(who,view,spec).save(output,optimize=True)
+            result=mask(who,view,spec)
+            result.save(output,optimize=True)
+            if view=="front": torso_underpaint(who,result)
 if __name__=="__main__":
     main()
