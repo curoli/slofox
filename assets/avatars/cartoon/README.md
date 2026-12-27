@@ -18,3 +18,13 @@ Separate `*-front-underpaint.png`/`*-front-underpaint-mask.png` pairs extend
 only the concealed lower garment and hem using nearby original garment
 colors. They are drawn behind the independently masked forearms; the source
 idle PNGs and all other visible artwork stay unchanged.
+
+The ten `*-mouth-clean.png` patches are derived from the exact idle mouth
+rectangles using `scripts/pack-layered-mouths.py` (Pillow, NumPy, OpenCV).
+Only the erased resting-lip region has opacity; it is composited on the
+face layer synchronously with the registered speech overlay. The original
+idle paintings and their closed-mouth appearance at rest are unchanged.
+
+The two `*-front-arm-overlap.png` maps add a narrow skin-only overlap
+at the proximal elbow cut, independently of the exclusive body masks.
+A forearm uses its own mesh and overlapping mask; the body stays fixed.

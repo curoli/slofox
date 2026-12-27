@@ -14,6 +14,10 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var front_image: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var front_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var front_mask: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var clean_from: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(112) var clean_to: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(113) var<uniform> clean_from_rect: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(114) var<uniform> clean_to_rect: vec4<f32>;
 
 // Semantic masks use RGB bit labels, not alpha. Sample them without
 // filtering so adjacent layers are mutually exclusive even on seams.
@@ -26,8 +30,20 @@ fn label(tex: texture_2d<f32>, uv: vec2<f32>) -> u32 {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    let a = textureSample(from_image, from_sampler, in.uv);
-    let b = textureSample(to_image, to_sampler, in.uv_b);
+    var a = textureSample(from_image, from_sampler, in.uv);
+    var b = textureSample(to_image, to_sampler, in.uv_b);
+    // Only the face/front-hair material suppresses the resting lips. The
+    // inpainted crops share source UVs and fade with the speaking overlay.
+    if layer.x == 3.0 && layer.y > 0.0 {
+        let ua = (in.uv - clean_from_rect.xy) / clean_from_rect.zw;
+        let ub = (in.uv_b - clean_to_rect.xy) / clean_to_rect.zw;
+        let ca = textureSample(clean_from, from_sampler, clamp(ua,vec2(0.0),vec2(1.0)));
+        let cb = textureSample(clean_to, to_sampler, clamp(ub,vec2(0.0),vec2(1.0)));
+        let ma = select(0.0, ca.a, all(ua >= vec2(0.0)) && all(ua <= vec2(1.0)));
+        let mb = select(0.0, cb.a, all(ub >= vec2(0.0)) && all(ub <= vec2(1.0)));
+        a = vec4(mix(a.rgb,ca.rgb,ma*layer.y),a.a);
+        b = vec4(mix(b.rgb,cb.rgb,mb*layer.y),b.a);
+    }
     let blend = clamp(params.x, 0.0, 1.0);
     if layer.x > 0.5 {
         // Every layer sees the same partition at a given interpolated gaze;
@@ -51,7 +67,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Use the original frontal texture with its own registered UVs for
         // the anchored torso and arms. Blend through the neck into gaze art.
         let front = textureSample(front_image,front_sampler,in.color.rg);
-        let head = clamp(in.color.b,0.0,1.0);
+        // The entire lip area of the face uses its current gaze art, not
+        // a residual frontal closed mouth in the shoulder crossfade.
+        let face_head = select(0.0,1.0-smoothstep(0.35,0.41,in.color.g),layer.x==3.0);
+        let head = max(clamp(in.color.b,0.0,1.0),face_head);
         mixed = mix(vec4(front.rgb*front.a,front.a),mixed,head);
         alpha = mix(front.a,alpha,head);
     }

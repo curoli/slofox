@@ -9,7 +9,8 @@ region after the torso, face, and forearms are identified.
 import json
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
-from bisect import bisect_left
+import cv2
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets/avatars/cartoon"
@@ -119,6 +120,14 @@ def mask(who, view, spec):
                 continue
             label = mask_pixels[x,y]
             skin = r > 90 and r > g + 22 and g > b + 8
+            # Genuine red clothing and black trousers never belong to a
+            # moving hand, even in the expanded skin-colour fringe.
+            if view == "front" and vy > .79:
+                red_dress = who == "jati" and g < 77 and r > g*1.60 and b >= g and r > b+22 and a>=100
+                dark_trousers = who == "oli" and vy > .90 and max(r,g,b)<65 and a>=220
+                if red_dress or dark_trousers:
+                    mask_pixels[x,y] = COLORS[2]
+                    continue
             # The frontal body is held stationary during gaze changes.
             # At the actual elbow crease, classify the full exposed arm,
             # including the inner skin next to the shirt. Otherwise a
@@ -166,7 +175,7 @@ def torso_underpaint(who, mask_image):
     """Extend only the hidden garment behind the lower cut and hands.
 
     All existing visible non-arm pixels stay byte-identical. Use the nearest
-    actual garment color in each scanline, never copy a hand into the torso.
+    actual garment color in two dimensions, never copy a hand into the torso.
     The modest overlap is under the separate forearm layers, so no extra skin
     edges are fabricated. The lower edge remains occluded by the desk.
     """
@@ -183,21 +192,29 @@ def torso_underpaint(who, mask_image):
                 t=max(0,min(1,(v-a)/(b-a)))
                 return l0+(l1-l0)*t, r0+(r1-r0)*t
         return control[-1][1:]
-    last=None
+    rgb=np.array(source)
+    semantic=np.array(mask_image)
+    R,G,B,A=[rgb[:,:,i].astype(np.int32) for i in range(4)]
+    yy,xx=np.mgrid[:h,:w]; vy=yy/(h-1); vx=xx/(w-1)
+    body=np.all(semantic==COLORS[2],axis=2)
+    # Only genuine garment pixels can seed the underpaint. In particular
+    # the red dress has blue at least as strong as green, unlike skin.
+    if who=="jati":
+        garment=(R>G*1.45)&(G<90)&(B>=G)
+    else:
+        garment=((vy>.91)&(np.maximum.reduce([R,G,B])<105)) | ((vy<=.91)&(vx>.33)&(vx<.65))
+    known=body & garment & (A>245) & (vy>.78)
+    assert np.any(known)
+    # Complete the hidden band from the nearest actual garment colour in
+    # TWO dimensions, then smooth only synthesized pixels. This avoids
+    # horizontal stripes and skin-coloured streaks from copying a scanline.
+    _, nearest=cv2.distanceTransformWithLabels((~known).astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL)
+    palette=np.zeros((int(nearest.max())+1,3),dtype=np.uint8)
+    palette[nearest[known]]=rgb[:,:,:3][known]
+    fill=cv2.GaussianBlur(palette[nearest],(0,0),5.0)
     for y in range(round(control[0][0]*(h-1)),round(control[-1][0]*(h-1))+1):
         v=y/(h-1); l,r=limits(v); xa,xb=round(l*(w-1)),round(r*(w-1))
-        # choose only opaque garment pixels, not antialiased cut or skin
-        good=[]
         for x in range(xa,xb+1):
-            R,G,B,A=src[x,y]
-            garment = (R>G*1.45 and G<100) if who=="jati" else ((max(R,G,B)<105) if v>.91 else (lab[x,y]==COLORS[2]))
-            if A>245 and lab[x,y]==COLORS[2] and garment: good.append(x)
-        if good: last=(y,good)
-        if not last: continue
-        yy,good=last
-        for x in range(xa,xb+1):
-            # Keep all original visible torso/hair pixels; fill only hidden
-            # arm regions and the narrow gap below the painted garment hem.
             alpha=src[x,y][3]
             # Natural open spaces between the elbow and waist must stay
             # open. Extend transparent pixels only beyond the lower hem,
@@ -205,13 +222,32 @@ def torso_underpaint(who, mask_image):
             hidden=lab[x,y] in (COLORS[4],COLORS[5]) and alpha>=24
             below_hem=alpha<220 and v>(.966 if who=="jati" else .974) and (.32<x/(w-1)<.70 if who=="jati" else .34<x/(w-1)<.655)
             if not (hidden or below_hem): continue
-            k=bisect_left(good,x)
-            xx=min(good[max(0,k-1):min(len(good),k+1)], key=lambda p:abs(p-x))
-            R,G,B,_=src[xx,yy]
-            dst[x,y]=(R,G,B,255)
+            r,g,b=map(int,fill[y,x])
+            dst[x,y]=(r,g,b,255)
             out[x,y]=COLORS[2]
     paint.save(ASSETS/f"{who}-art-front-underpaint.png",optimize=True)
     labels.save(ASSETS/f"{who}-art-front-underpaint-mask.png",optimize=True)
+
+def arm_overlap(who, mask_image):
+    """Narrow skin overlap at the fixed proximal cut, never over clothing.
+
+    This is the render mask for the forearms only. Keep the original body
+    labels untouched: the stationary upper arm sits behind the overlapping
+    edge of its own forearm, so tiny rasterization gaps cannot show through.
+    """
+    source=np.array(Image.open(ASSETS/f"{who}-art-front-idle.png").convert("RGBA"))
+    mask=np.array(mask_image); result=mask.copy(); h,w=source.shape[:2]
+    R,G,B,A=[source[:,:,i].astype(np.int32) for i in range(4)]
+    yy,xx=np.mgrid[:h,:w]; vy=yy/(h-1); vx=xx/(w-1)
+    skin=(A>=24)&(R>90)&(R>G+20)&(G>B+8)
+    proximal=(vy>.74)&(vy<.89)&np.all(mask==COLORS[2],axis=2)&skin
+    kernel=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(37,37))
+    for side in range(2):
+        arm=np.all(mask==COLORS[4+side],axis=2)
+        near=cv2.dilate(arm.astype(np.uint8),kernel)>0
+        outer=(vx<(.38 if who=="jati" else .33)) if side==0 else (vx>(.66 if who=="jati" else .70))
+        result[near&proximal&outer]=COLORS[4+side]
+    Image.fromarray(result,"RGB").save(ASSETS/f"{who}-art-front-arm-overlap.png",optimize=True)
 
 def main():
     manifest=json.loads((ASSETS/"art.json").read_text())
@@ -220,6 +256,8 @@ def main():
             output=ASSETS/f"{who}-art-{view}-layers.png"
             result=mask(who,view,spec)
             result.save(output,optimize=True)
-            if view=="front": torso_underpaint(who,result)
+            if view=="front":
+                torso_underpaint(who,result)
+                arm_overlap(who,result)
 if __name__=="__main__":
     main()

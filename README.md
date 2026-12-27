@@ -121,25 +121,30 @@ The existing independent mouth overlay makes the sixth layer.
 The original gaze artwork remains unchanged. The frontal semantic maps use
 native image resolution to retain small finger and nail contours. A separate
 underpaint texture and overlapping torso mask extend only the small garment
-areas concealed by the forearms and the lower cut edge. The cutouts share
-their triangulation and elbow attachment points; the underpaint does not
-supply arbitrary hidden hair or anatomy.
-Each forearm has a separate audio-driven elbow/wrist deformation, with a slow
-envelope and anchored shoulders. A separate forearm mesh places the sampled
+areas concealed by the forearms and the lower cut edge. The body and each forearm have independent meshes with matching, fixed
+elbow attachment points; a narrow overlapping skin mask at the fixed
+proximal cut hides rasterization seams. The underpaint does not supply
+arbitrary hidden hair or anatomy. The garment mesh is invariant under
+either hand gesture.
+Each forearm bends independently with a slow audio-driven envelope and an
+anchored elbow. Its own mesh places the sampled
 distal hand points on the tabletop in world space at rest (3 mm clearance
 for rendering), and raises only the gesturing hand according to its drive.
 The correction is a rigid distal translation in both directions, without
 dragging the cut-off garment onto the desk. The torso stays
 behind the edge and retains its frontal shape and texture through head turns.
 The speaking overlay has explicit transparent draw priority over the body
-layers. Six lip-only alpha textures retain the original artwork's mouth
+layers. A small, source-registered inpainted skin patch suppresses the
+resting lip line only while the speaking overlay is visible, preventing a
+second closed-mouth corner from remaining visible. Six lip-only alpha textures retain the original artwork's mouth
 colors, with separately traced speaking and resting lip corners for each
 gaze. The live jaw scales the registered lip mesh; a speaking overlay
 completes its short 75 ms fade instead of holding a partial crossfade
 during quiet speech. A live gaze turn reaches its authored endpoint
 before accepting another target; the full left-to-right transition lasts
-under a second. Distal hands use a rigid translation with a feathered
-elbow join. All desk geometry is unchanged. This experiment is intentionally
+under a second. Forearm displacement is evaluated along the elbow-to-wrist
+axis, with the same displacement across each cross-section; distal hands
+use a rigid translation with a fixed, overlapping elbow join. All desk geometry is unchanged. This experiment is intentionally
 limited to small seated gestures; larger movements will need completed hidden
 artwork and more articulated parts. Some local texture stretching and existing
 gaze morph artifacts can still occur.
@@ -150,14 +155,14 @@ and resting, image-left, or image-right arm gesture respectively. Combine
 with `--demo-overlap` for concurrent mouth and gesture animation, or use
 `--demo-jaw 0.85` to hold both mouths open for a reproducible visual check.
 Regenerate the authored label maps and garment underpaint with `python3 scripts/trace-cartoon-layers.py`
-and lip-only alpha textures with `python3 scripts/pack-layered-mouths.py`
-(requires Pillow). They are compact semantic assets, not source photos.
+and lip-only alpha textures plus neutral-mouth patches with
+`python3 scripts/pack-layered-mouths.py` (requires Pillow, NumPy and OpenCV). They are compact semantic assets, not source photos.
 The layer experiment uses only the bundled artwork and does not apply masks
 to external models.
 
-![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-layered-table-rest.png)
+![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-independent-forearms.png)
 
-![Layer experiment from the side with an independent forearm gesture](docs/portrait-preview-2026-12-27-layered-table-rest.png)
+![Layer experiment from the side with an independent forearm gesture](docs/portrait-preview-2026-12-27-independent-forearms.png)
 
 ## Prototype
 
