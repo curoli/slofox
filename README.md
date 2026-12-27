@@ -116,7 +116,8 @@ The default illustrated avatars remain unchanged unless launched with
 `--layered-avatars`. This prototype partitions each bundled gaze drawing into
 five exclusive semantic masks rendered as separate artwork entities: rear hair
 and ears, neck/torso/upper arms, face/front hair, and the two forearms.
-The existing independent mouth overlay makes the sixth layer.
+The independently registered mouth texture makes the sixth layer; it is
+composited directly on the face mesh rather than on a separate surface.
 
 The original gaze artwork remains unchanged. The frontal semantic maps use
 native image resolution to retain small finger and nail contours. A separate
@@ -133,14 +134,14 @@ for rendering), and raises only the gesturing hand according to its drive.
 The correction is a rigid distal translation in both directions, without
 dragging the cut-off garment onto the desk. The torso stays
 behind the edge and retains its frontal shape and texture through head turns.
-The speaking overlay has explicit transparent draw priority over the body
-layers. A small, source-registered inpainted skin patch suppresses the
-resting lip line only while the speaking overlay is visible, preventing a
-second closed-mouth corner from remaining visible. Six lip-only alpha textures retain the original artwork's mouth
-colors, with separately traced speaking and resting lip corners for each
-gaze. The live jaw scales the registered lip mesh; a speaking overlay
-completes its short 75 ms fade instead of holding a partial crossfade
-during quiet speech. A live gaze turn reaches its authored endpoint
+For the sixth layer, six tightly masked speaking textures exclude extraneous
+cheek and hair pixels. A source-registered inpainted skin patch suppresses
+the original resting lips, including their corners, and the active lip
+texture is mapped into that same face UV coordinate system. Both source
+gaze expressions are composited before the gaze blend. The jaw moves the
+face mesh and the lip texture together, so lips cannot detach as a separate
+surface. The complete closed-to-speaking expression finishes its short
+75 ms transition instead of pausing on an intermediate blend. A live gaze turn reaches its authored endpoint
 before accepting another target; the full left-to-right transition lasts
 under a second. Forearm displacement is evaluated along the elbow-to-wrist
 axis, with the same displacement across each cross-section; distal hands
@@ -160,9 +161,9 @@ and lip-only alpha textures plus neutral-mouth patches with
 The layer experiment uses only the bundled artwork and does not apply masks
 to external models.
 
-![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-independent-forearms.png)
+![Layer experiment with hands resting on the tabletop](docs/studio-preview-2026-12-27-registered-mouth-surface.png)
 
-![Layer experiment from the side with an independent forearm gesture](docs/portrait-preview-2026-12-27-independent-forearms.png)
+![Layer experiment from the side with an independent forearm gesture](docs/portrait-preview-2026-12-27-registered-mouth-surface.png)
 
 ## Prototype
 

@@ -18,6 +18,12 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var clean_to: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(113) var<uniform> clean_from_rect: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(114) var<uniform> clean_to_rect: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(115) var lips_from: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(116) var lips_to: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(117) var<uniform> lips_from_u: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(118) var<uniform> lips_from_v: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(119) var<uniform> lips_to_u: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(120) var<uniform> lips_to_v: vec4<f32>;
 
 // Semantic masks use RGB bit labels, not alpha. Sample them without
 // filtering so adjacent layers are mutually exclusive even on seams.
@@ -32,8 +38,10 @@ fn label(tex: texture_2d<f32>, uv: vec2<f32>) -> u32 {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var a = textureSample(from_image, from_sampler, in.uv);
     var b = textureSample(to_image, to_sampler, in.uv_b);
-    // Only the face/front-hair material suppresses the resting lips. The
-    // inpainted crops share source UVs and fade with the speaking overlay.
+    // Composite the speaking lips into each source face BEFORE the gaze
+    // blend. A separate displaced mesh cannot leave an unattached corner.
+    // Fade once between the complete closed and open expressions, not once
+    // for the neutral skin and again for the moving mouth.
     if layer.x == 3.0 && layer.y > 0.0 {
         let ua = (in.uv - clean_from_rect.xy) / clean_from_rect.zw;
         let ub = (in.uv_b - clean_to_rect.xy) / clean_to_rect.zw;
@@ -41,8 +49,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let cb = textureSample(clean_to, to_sampler, clamp(ub,vec2(0.0),vec2(1.0)));
         let ma = select(0.0, ca.a, all(ua >= vec2(0.0)) && all(ua <= vec2(1.0)));
         let mb = select(0.0, cb.a, all(ub >= vec2(0.0)) && all(ub <= vec2(1.0)));
-        a = vec4(mix(a.rgb,ca.rgb,ma*layer.y),a.a);
-        b = vec4(mix(b.rgb,cb.rgb,mb*layer.y),b.a);
+        let la = vec2(dot(lips_from_u.xyz,vec3(in.uv,1.0)),dot(lips_from_v.xyz,vec3(in.uv,1.0)));
+        let lb = vec2(dot(lips_to_u.xyz,vec3(in.uv_b,1.0)),dot(lips_to_v.xyz,vec3(in.uv_b,1.0)));
+        let sa = textureSample(lips_from,from_sampler,clamp(la,vec2(0.0),vec2(1.0)));
+        let sb = textureSample(lips_to,to_sampler,clamp(lb,vec2(0.0),vec2(1.0)));
+        let aa = select(0.0,sa.a,all(la>=vec2(0.0)) && all(la<=vec2(1.0)));
+        let ab = select(0.0,sb.a,all(lb>=vec2(0.0)) && all(lb<=vec2(1.0)));
+        let talking_a = mix(mix(a.rgb,ca.rgb,ma),sa.rgb,aa);
+        let talking_b = mix(mix(b.rgb,cb.rgb,mb),sb.rgb,ab);
+        a = vec4(mix(a.rgb,talking_a,layer.y),a.a);
+        b = vec4(mix(b.rgb,talking_b,layer.y),b.a);
     }
     let blend = clamp(params.x, 0.0, 1.0);
     if layer.x > 0.5 {

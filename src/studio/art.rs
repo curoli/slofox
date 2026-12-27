@@ -274,6 +274,18 @@ pub(crate) struct ArtBlend {
     clean_from_rect: Vec4,
     #[uniform(114)]
     clean_to_rect: Vec4,
+    #[texture(115)]
+    lips_from: Handle<Image>,
+    #[texture(116)]
+    lips_to: Handle<Image>,
+    #[uniform(117)]
+    lips_from_u: Vec4,
+    #[uniform(118)]
+    lips_from_v: Vec4,
+    #[uniform(119)]
+    lips_to_u: Vec4,
+    #[uniform(120)]
+    lips_to_v: Vec4,
 }
 impl MaterialExtension for ArtBlend {
     fn fragment_shader() -> ShaderRef {
@@ -812,7 +824,13 @@ fn art_material(materials: &mut Assets<ArtMaterial>, image: Handle<Image>) -> Ha
             front_image: image.clone(),
             front_mask: image.clone(),
             clean_from: image.clone(),
-            clean_to: image,
+            clean_to: image.clone(),
+            lips_from: image.clone(),
+            lips_to: image,
+            lips_from_u: Vec4::ZERO,
+            lips_from_v: Vec4::ZERO,
+            lips_to_u: Vec4::ZERO,
+            lips_to_v: Vec4::ZERO,
             clean_from_rect: Vec4::new(0.0, 0.0, 1.0, 1.0),
             clean_to_rect: Vec4::new(0.0, 0.0, 1.0, 1.0),
         },
@@ -1343,42 +1361,33 @@ fn advance_look(start: f32, target: f32, elapsed: f32) -> f32 {
 // Coordinates in the six original losslessly cropped speaking textures.
 fn speech_corners(host: usize, key: usize) -> [Vec2; 2] {
     let (a, b, w, h) = match (host, key) {
-        (0, 0) => ((25., 33.), (133., 20.), 154., 97.),
-        (0, 4) => ((30., 47.), (125., 26.), 148., 103.),
+        (0, 0) => ((29., 36.), (130., 24.), 154., 97.),
+        (0, 4) => ((31., 47.), (125., 26.), 148., 103.),
         (0, _) => ((25., 47.), (142., 25.), 168., 104.),
-        (1, 0) => ((15., 34.), (127., 21.), 157., 96.),
-        (1, 4) => ((24., 39.), (127., 24.), 155., 100.),
-        _ => ((30., 53.), (176., 35.), 212., 124.),
+        (1, 0) => ((39., 40.), (126., 30.), 157., 96.),
+        (1, 4) => ((36., 41.), (123., 28.), 155., 100.),
+        _ => ((43., 54.), (171., 36.), 212., 124.),
     };
     [Vec2::new(a.0 / w, a.1 / h), Vec2::new(b.0 / w, b.1 / h)]
 }
 
-// Traced from the closed-mouth source paintings. These points are the
-// actual commissures, not the broad morph guides previously used as lips.
+// Actual commissures measured in the original closed-mouth artwork.
 fn idle_speech_corners(host: usize, key: usize) -> [Vec2; 2] {
     match (host, key) {
-        (0, 0) => [Vec2::new(0.408299, 0.327718), Vec2::new(0.498755, 0.321593)],
-        (0, 1) => [Vec2::new(0.434855, 0.332312), Vec2::new(0.530290, 0.319296)],
-        (0, 2) => [Vec2::new(0.458091, 0.332312), Vec2::new(0.555187, 0.316998)],
-        (0, 3) => [Vec2::new(0.500415, 0.331547), Vec2::new(0.595851, 0.319296)],
-        (0, _) => [Vec2::new(0.555187, 0.330015), Vec2::new(0.638174, 0.315467)],
-        (1, 0) => [Vec2::new(0.387446, 0.325499), Vec2::new(0.497835, 0.310223)],
-        (1, 1) => [Vec2::new(0.417957, 0.318555), Vec2::new(0.528638, 0.307882)],
-        (1, 2) => [Vec2::new(0.450039, 0.321018), Vec2::new(0.557707, 0.305419)],
-        (1, 3) => [Vec2::new(0.469814, 0.318555), Vec2::new(0.585139, 0.304598)],
-        _ => [Vec2::new(0.506494, 0.323149), Vec2::new(0.617965, 0.310223)],
+        (0, 0) => [Vec2::new(0.407469, 0.329250), Vec2::new(0.496266, 0.322358)],
+        (0, 1) => [Vec2::new(0.435556, 0.332409), Vec2::new(0.528272, 0.318705)],
+        (0, 2) => [Vec2::new(0.458091, 0.332312), Vec2::new(0.553527, 0.316233)],
+        (0, 3) => [Vec2::new(0.500490, 0.331529), Vec2::new(0.596195, 0.319294)],
+        (0, _) => [Vec2::new(0.555187, 0.330781), Vec2::new(0.637345, 0.313936)],
+        (1, 0) => [Vec2::new(0.400436, 0.330200), Vec2::new(0.497834, 0.313750)],
+        (1, 1) => [Vec2::new(0.419010, 0.319139), Vec2::new(0.528031, 0.307602)],
+        (1, 2) => [Vec2::new(0.447713, 0.320201), Vec2::new(0.555385, 0.306244)],
+        (1, 3) => [Vec2::new(0.478036, 0.319963), Vec2::new(0.586446, 0.305954)],
+        _ => [Vec2::new(0.522731, 0.325500), Vec2::new(0.621215, 0.300825)],
     }
 }
 
-fn registered_mouth_point(
-    view: &ArtView,
-    tx: f32,
-    ty: f32,
-    jaw: f32,
-    width: f32,
-    height: f32,
-    host: usize,
-) -> Vec2 {
+fn registered_mouth_point(view: &ArtView, tx: f32, ty: f32, width: f32, height: f32) -> Vec2 {
     let spec = &view.spec;
     let [a, b] = view.source_corners.expect("bundled mouth corners");
     let to_idle = |uv: Vec2| {
@@ -1396,13 +1405,42 @@ fn registered_mouth_point(
     let target_basis = (target_b - target_a).normalize();
     let target_normal = Vec2::new(-target_basis.y, target_basis.x);
     let ratio = (target_b - target_a).length() / (b - a).length().max(1e-6);
-    let target_center =
-        (target_a + target_b) * 0.5 - Vec2::Y * jaw * if host == 0 { 0.009 } else { 0.017 };
+    let target_center = (target_a + target_b) * 0.5;
     // Keep the feathered outer lip coverage registered to the original
     // corners; jaw/formants change shape without dragging a square of skin.
     target_center
         + target_basis * source.dot(basis) * ratio * width.clamp(0.98, 1.12)
         + target_normal * source.dot(normal) * ratio * height.clamp(0.58, 1.45)
+}
+
+// Inverse of the affine registration, from an idle face UV to the
+// speaking crop. The face's own triangle interpolation, gaze morph and jaw
+// displacement now carry this texture, including the commissures, together.
+fn mouth_uv_transform(view: &ArtView, width: f32, height: f32) -> [Vec4; 2] {
+    let point = |x, y| {
+        unfit(
+            &view.spec,
+            registered_mouth_point(view, x, y, width, height),
+        )
+    };
+    let origin = point(0.0, 0.0);
+    let inv = Mat2::from_cols(point(1.0, 0.0) - origin, point(0.0, 1.0) - origin).inverse();
+    let r = view.spec.speech_patch;
+    let base = Vec2::new(r.left, r.top) - (inv * origin) * Vec2::new(r.width(), r.height());
+    [
+        Vec4::new(
+            inv.x_axis.x * r.width(),
+            inv.y_axis.x * r.width(),
+            base.x,
+            0.0,
+        ),
+        Vec4::new(
+            inv.x_axis.y * r.height(),
+            inv.y_axis.y * r.height(),
+            base.y,
+            0.0,
+        ),
+    ]
 }
 
 #[derive(Default)]
@@ -1754,8 +1792,8 @@ pub(crate) fn update(
                     material.extension.mask_from = ma.clone();
                     material.extension.mask_to = mb.clone();
                     if layer_index == 2 {
-                        // Remove the closed mouth only for the duration of
-                        // the separate speaking overlay, in matching UVs.
+                        // Composite the complete speaking expression in
+                        // the same warped UVs as the face itself.
                         if let (Some(ca), Some(cb)) = (&a.clean_mouth, &b.clean_mouth) {
                             material.extension.clean_from = ca.clone();
                             material.extension.clean_to = cb.clone();
@@ -1763,10 +1801,25 @@ pub(crate) fn update(
                             material.extension.clean_from_rect = rect(a.spec.idle_patch);
                             material.extension.clean_to_rect = rect(b.spec.idle_patch);
                             material.extension.layer.y = mouth_opacity;
+                            material.extension.lips_from = a.mouth_image.clone();
+                            material.extension.lips_to = b.mouth_image.clone();
+                            // Narrow variation in corner-to-corner distance
+                            // while the jaw and lower lip supply opening.
+                            let [u, v] = mouth_uv_transform(a, width, height);
+                            material.extension.lips_from_u = u;
+                            material.extension.lips_from_v = v;
+                            let [u, v] = mouth_uv_transform(b, width, height);
+                            material.extension.lips_to_u = u;
+                            material.extension.lips_to_v = v;
                         }
                     }
                 }
             }
+        }
+        if layered_mode {
+            // The experimental mouth is a texture layer on the face mesh,
+            // never a second independently deformed surface.
+            continue;
         }
         if let Some(mut mesh) = meshes.get_mut(&rig.mouth_mesh) {
             let mut positions = Vec::with_capacity(169);
@@ -1776,18 +1829,11 @@ pub(crate) fn update(
                 for x in 0..=12 {
                     let tx = x as f32 / 12.0;
                     let ty = y as f32 / 12.0;
-                    let p = if rig.layered.is_some() {
-                        registered_mouth_point(a, tx, ty, jaw, width, height, index).lerp(
-                            registered_mouth_point(b, tx, ty, jaw, width, height, index),
-                            blend,
-                        ) - mouth_anchor
-                    } else {
-                        let pa = fitted(&a.spec, a.spec.idle_patch.sample(tx, ty))
-                            - a.mouth_rest.translation.truncate();
-                        let pb = fitted(&b.spec, b.spec.idle_patch.sample(tx, ty))
-                            - b.mouth_rest.translation.truncate();
-                        pa.lerp(pb, blend)
-                    };
+                    let pa = fitted(&a.spec, a.spec.idle_patch.sample(tx, ty))
+                        - a.mouth_rest.translation.truncate();
+                    let pb = fitted(&b.spec, b.spec.idle_patch.sample(tx, ty))
+                        - b.mouth_rest.translation.truncate();
+                    let p = pa.lerp(pb, blend);
                     positions.push([p.x, p.y, 0.0]);
                     uvs_a.push(a.spec.speech_patch.sample(tx, ty).to_array());
                     uvs_b.push(b.spec.speech_patch.sample(tx, ty).to_array());
@@ -1800,23 +1846,11 @@ pub(crate) fn update(
         if let Ok((mut t, mut vis)) = q.layers.get_mut(rig.mouth_entity) {
             *t = Transform::from_xyz(
                 mouth_anchor.x,
-                if rig.layered.is_some() {
-                    mouth_anchor.y
-                } else {
-                    mouth_anchor.y - jaw * if index == 0 { 0.012 } else { 0.024 }
-                },
-                if rig.layered.is_some() { 0.005 } else { 0.002 },
+                mouth_anchor.y - jaw * if index == 0 { 0.012 } else { 0.024 },
+                0.002,
             )
-            .with_scale(if rig.layered.is_some() {
-                Vec3::ONE
-            } else {
-                Vec3::new(width, height, 1.0)
-            });
-            *vis = if if rig.layered.is_some() {
-                mouth_opacity > 0.0
-            } else {
-                jaw > 0.015
-            } {
+            .with_scale(Vec3::new(width, height, 1.0));
+            *vis = if jaw > 0.015 {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
@@ -2039,8 +2073,48 @@ mod tests {
                 for i in 0..2 {
                     let tx = (source[i].x - spec.speech_patch.left) / spec.speech_patch.width();
                     let ty = (source[i].y - spec.speech_patch.top) / spec.speech_patch.height();
-                    let p = registered_mouth_point(&view, tx, ty, 0.0, 1.0, 1.0, host);
+                    let p = registered_mouth_point(&view, tx, ty, 1.0, 1.0);
                     assert!(p.distance(targets[i]) < 1e-5);
+                    let [u, v] = mouth_uv_transform(&view, 1.0, 1.0);
+                    let idle = unfit(spec, targets[i]);
+                    let q = Vec2::new(
+                        u.truncate().dot(idle.extend(1.0)),
+                        v.truncate().dot(idle.extend(1.0)),
+                    );
+                    assert!(q.distance(source[i]) < 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn layered_neutralization_covers_both_resting_commissures() {
+        let art = ArtConfig::bundled().unwrap();
+        for (host, views) in art.hosts.iter().enumerate() {
+            for (key, spec) in views.iter().enumerate() {
+                let (_, png) = BUNDLED_MOUTH_CLEAN[host * 5 + key];
+                let img = Image::from_buffer(
+                    png,
+                    bevy::image::ImageType::Extension("png"),
+                    bevy::image::CompressedImageFormats::NONE,
+                    true,
+                    bevy::image::ImageSampler::linear(),
+                    RenderAssetUsages::default(),
+                )
+                .unwrap();
+                let size = img.texture_descriptor.size;
+                let data = img.data.as_ref().unwrap();
+                assert_eq!(data.len(), (size.width * size.height * 4) as usize);
+                for corner in idle_speech_corners(host, key) {
+                    let local = (corner - Vec2::new(spec.idle_patch.left, spec.idle_patch.top))
+                        / Vec2::new(spec.idle_patch.width(), spec.idle_patch.height());
+                    let x = (local.x * size.width as f32) as u32;
+                    let y = (local.y * size.height as f32) as u32;
+                    assert!(x < size.width && y < size.height);
+                    assert!(
+                        data[((y * size.width + x) * 4 + 3) as usize] >= 248,
+                        "resting lip corner not suppressed: host {host}, key {key}"
+                    );
                 }
             }
         }
