@@ -10,6 +10,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import numpy as np
+from PIL import Image
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "assets/studio"
 ART = ROOT / "assets/avatars/cartoon"
@@ -20,13 +23,34 @@ def render(svg, output, width):
          f"--export-filename={output}"], check=True
     )
 
+def grade_jati(source, target):
+    """Match the live Jati face's skin-only olive grade; leave alpha untouched."""
+    pixels = np.array(Image.open(source).convert("RGBA"))
+    rgb = pixels[..., :3].astype(np.float32) / 255.0
+    r, g, b = np.moveaxis(rgb, -1, 0)
+    def smooth(x):
+        x = np.clip(x, 0.0, 1.0)
+        return x*x*(3.0-2.0*x)
+    warm = (smooth((r-g-0.045)/0.07)
+            * smooth((g-b-0.025)/0.06)
+            * smooth((g/np.maximum(r, 0.001)-0.43)/0.13)
+            * smooth((r-0.30)/0.25))
+    factor = 1.0 - warm[..., None] * (1.0-np.array([0.77, 0.84, 0.86]))
+    pixels[..., :3] = np.rint(pixels[..., :3]*factor).astype(np.uint8)
+    Image.fromarray(pixels, "RGBA").save(target)
+
 def badge(who, viewbox, dimensions, color):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         svg = tmp / "portrait.svg"
         png = tmp / "portrait.png"
         width, height = dimensions
-        source = (ART / f"{who}-art-front-idle.png").as_uri()
+        source_path = ART / f"{who}-art-front-idle.png"
+        if who == "jati":
+            graded_path = tmp / "jati-graded.png"
+            grade_jati(source_path, graded_path)
+            source_path = graded_path
+        source = source_path.as_uri()
         svg.write_text(f'''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="432" height="432" viewBox="{viewbox}">
 <rect x="-2000" y="-2000" width="5000" height="5000" fill="{color}"/>
 <image x="0" y="0" width="{width}" height="{height}" xlink:href="{source}"/>

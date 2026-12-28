@@ -112,7 +112,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         alpha = mix(front.a,alpha,head);
     }
     let opacity = clamp(params.y, 0.0, 1.0) * in.color.a;
-    let color = vec4(mixed.rgb / max(mixed.a, 0.00001), alpha * opacity);
+    var rgb = mixed.rgb / max(mixed.a, 0.00001);
+    if layer.w < 0.5 && layer.x > 0.5 {
+        // Match the approved olive Jati skin in the shared host logo.
+        // RGB only: source art, alpha, mouth/arm and gaze geometry stay intact.
+        let srgb = pow(max(rgb, vec3(0.0)), vec3(1.0/2.2));
+        let warm = smoothstep(0.045,0.115,srgb.r-srgb.g)
+            * smoothstep(0.025,0.085,srgb.g-srgb.b)
+            * smoothstep(0.43,0.56,srgb.g/max(srgb.r,0.001))
+            * smoothstep(0.30,0.55,srgb.r);
+        let factor = mix(vec3(1.0),vec3(0.77,0.84,0.86), warm);
+        rgb = rgb * pow(factor, vec3(2.2));
+    }
+    let color = vec4(rgb, alpha * opacity);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.material.base_color = color;
     var out: FragmentOutput;

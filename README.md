@@ -4,7 +4,7 @@ A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
 Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
 OBS records the app window and the two audio channels.
 
-![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-28-neck-transition.png)
+![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-28-olive-branding.png)
 
 ## Cartoon avatars (default bundled artwork and optional local 3D models)
 
@@ -40,9 +40,9 @@ The experimental GLB files and original reference photographs are not included.
 
 ### Artwork-based 2.5D default
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-28-neck-transition.png)
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-28-olive-branding.png)
 
-![Portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-28-neck-transition.png)
+![Portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-28-olive-branding.png)
 
 The default artwork mode retains the 3D studio and audio pipeline, but uses
 bundled layered illustrated characters instead of the procedural bodies. For optional
@@ -164,16 +164,16 @@ and lip-only alpha textures plus neutral-mouth patches with
 The layered rig uses only the bundled artwork and does not apply masks
 to external models.
 
-![Layered avatars with hands resting on the tabletop](docs/studio-preview-2026-12-28-neck-transition.png)
+![Layered avatars with hands resting on the tabletop](docs/studio-preview-2026-12-28-olive-branding.png)
 
-![Layered avatars with a wide mouth opening and stationary upper lip](docs/portrait-preview-2026-12-28-neck-transition.png)
+![Layered avatars with a wide mouth opening and stationary upper lip](docs/portrait-preview-2026-12-28-olive-branding.png)
 
 ## Prototype
 
 The framed host logo uses the same illustrated portraits as the default avatars.
 The self-contained SVG is shared with the README and the Five Rays project page;
 the studio uses its PNG export. Regenerate both from the bundled frontal
-artwork with `python3 scripts/build-host-logo.py` (requires Inkscape).
+artwork with `python3 scripts/build-host-logo.py` (requires Inkscape, Pillow and NumPy).
 
 - Physical studio signs show "AI Talks with Jati & Oli", the configurable subtitle
   "An AI and a human talk about AI and humans", a glowing red "On Air" sign,
@@ -306,7 +306,7 @@ For a close comparison without audio capture:
 cargo run --locked -- --demo --clean --portrait-preview
 ```
 
-![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-28-neck-transition.png)
+![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-28-olive-branding.png)
 
 Set the wall subtitle and calendar date with startup options, for example:
 
