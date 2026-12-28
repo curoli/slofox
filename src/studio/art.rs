@@ -964,6 +964,7 @@ pub(super) fn spawn_host(
             let material = art_material(materials, views[center_view].idle_image.clone());
             let mut m = materials.get_mut(&material).unwrap();
             m.extension.layer.x = (i + 1) as f32;
+            m.extension.layer.w = index as f32;
             m.extension.mask_from = mask.clone();
             m.extension.mask_to = mask.clone();
             m.extension.front_image = views[center_view].idle_image.clone();
