@@ -1140,14 +1140,21 @@ fn elbow_uv(index: usize, side: usize, view: usize) -> Vec2 {
     Vec2::new(x, y)
 }
 
-fn head_transition(front_y: f32) -> f32 {
-    smoothstep((front_y - 0.57) / 0.28)
+fn head_transition(index: usize, front_y: f32, front_uv_y: f32) -> f32 {
+    if index == 0 {
+        // Jati's chin and upper neck must use the same gaze artwork.
+        // Mixing the frontal neck behind the turned jaw produces a second,
+        // differently shaded jaw/neck edge. The authored neck guides
+        // converge below the chin; blend only there, towards the stationary shoulders.
+        1.0 - smoothstep((front_uv_y - 0.415) / 0.105)
+    } else {
+        smoothstep((front_y - 0.57) / 0.28)
+    }
 }
 
-fn anchored_body_rest(front: Vec2, morph: Vec2) -> Vec2 {
+fn anchored_body_rest(front: Vec2, morph: Vec2, head: f32) -> Vec2 {
     // All lower parts use the frontal shape, regardless of gaze. Transition
     // smoothly through the shoulders and neck into the full facial morph.
-    let head = head_transition(front.y);
     front.lerp(morph, head)
 }
 
@@ -1743,11 +1750,12 @@ pub(crate) fn update(
                 let rest = if rig.layered.is_some() {
                     let p = front.vertices[vertex_index].rest;
                     let p = Vec2::new(p[0], p[1]);
+                    let uv = unfit(&front.spec, p);
+                    let head = head_transition(index, p.y, uv.y);
                     if let Some(data) = &mut front_data {
-                        let uv = unfit(&front.spec, p);
-                        data.push([uv.x, uv.y, head_transition(p.y), 1.0]);
+                        data.push([uv.x, uv.y, head, 1.0]);
                     }
-                    anchored_body_rest(p, morph)
+                    anchored_body_rest(p, morph, head)
                 } else {
                     morph
                 };
@@ -1950,12 +1958,46 @@ pub(crate) fn update(
 mod tests {
     use super::*;
     #[test]
+    fn jati_upper_neck_and_jaw_follow_the_same_gaze_art() {
+        let config = ArtConfig::bundled().expect("bundled art");
+        let front = &config.hosts[0][2];
+        // Exercise the real authored mesh rows, not just arbitrary positions.
+        for row in 0..=GRID {
+            let uv_y = front.bounds.top + front.bounds.height() * row as f32 / GRID as f32;
+            let p = fitted(front, Vec2::new(0.5, uv_y));
+            let w = head_transition(0, p.y, uv_y);
+            if uv_y <= 0.415 {
+                assert_eq!(w, 1.0, "jaw/upper neck row {row}");
+            } else if uv_y >= 0.52 {
+                assert_eq!(w, 0.0, "anchored torso row {row}");
+            } else {
+                assert!(w > 0.0 && w < 1.0, "neck transition row {row}");
+            }
+        }
+        // The chin and both neighboring mesh rows are entirely gaze-driven.
+        let chin = front.landmarks[6].y;
+        assert_eq!(
+            head_transition(0, 0.0, chin + front.bounds.height() / GRID as f32),
+            1.0
+        );
+    }
+    #[test]
     fn layered_torso_is_anchored_but_head_follows_gaze() {
         let front = Vec2::new(0.1, 0.3);
-        assert_eq!(anchored_body_rest(front, front + Vec2::X * 0.1), front);
+        assert_eq!(
+            anchored_body_rest(
+                front,
+                front + Vec2::X * 0.1,
+                head_transition(1, front.y, 0.8)
+            ),
+            front
+        );
         let head = Vec2::new(0.1, 1.0);
         let target = head + Vec2::X * 0.1;
-        assert_eq!(anchored_body_rest(head, target), target);
+        assert_eq!(
+            anchored_body_rest(head, target, head_transition(1, head.y, 0.2)),
+            target
+        );
         for (name, bytes) in BUNDLED_MASKS {
             let expected = if name.contains("-front-") {
                 let source = name.replace("-layers.png", "-idle.png");
