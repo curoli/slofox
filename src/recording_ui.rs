@@ -297,21 +297,53 @@ fn label(value: &str, size: f32) -> impl Bundle {
         TextColor(Color::srgb_u8(231, 238, 242)),
     )
 }
-fn button(action: Action, value: &str, row: &mut ChildSpawnerCommands) {
+fn button(action: Action, value: &str, row: &mut ChildSpawnerCommands, shorts: bool) {
     row.spawn((
         Button,
         action,
         Node {
-            padding: UiRect::axes(px(12), px(9)),
+            padding: UiRect::axes(
+                px(if shorts { 8 } else { 12 }),
+                px(if shorts { 7 } else { 9 }),
+            ),
             ..default()
         },
         BackgroundColor(Color::srgb_u8(48, 69, 86)),
     ))
     .with_children(|b| {
-        b.spawn(label(value, 16.0));
+        b.spawn(label(value, if shorts { 14.0 } else { 16.0 }));
     });
 }
-pub(crate) fn setup(mut commands: Commands) {
+pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
+    let shorts = session.options.shorts;
+    let narrow = shorts && session.options.shorts_width <= 420;
+    let fs = |classic: f32| {
+        if shorts {
+            (classic - 1.0).max(12.0)
+        } else {
+            classic
+        }
+    };
+    let wrap = || {
+        TextLayout::linebreak(if shorts {
+            bevy::text::LineBreak::WordOrCharacter
+        } else {
+            bevy::text::LineBreak::WordBoundary
+        })
+    };
+    let row = || Node {
+        column_gap: px(10),
+        row_gap: if shorts { px(7) } else { px(0) },
+        height: if shorts { Val::Auto } else { px(38) },
+        min_height: if shorts { px(34) } else { Val::Auto },
+        flex_wrap: if shorts {
+            FlexWrap::Wrap
+        } else {
+            FlexWrap::NoWrap
+        },
+        flex_shrink: 0.0,
+        ..default()
+    };
     commands.spawn((
         Panel, GlobalZIndex(11),
         Node { display:Display::None,position_type:PositionType::Absolute,top:px(0),bottom:px(0),left:px(0),right:px(0),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default() },
@@ -319,24 +351,24 @@ pub(crate) fn setup(mut commands: Commands) {
     )).with_children(|root| {
         root.spawn((
             RecordingBody,
-            Node { width:px(800),max_width:percent(96),max_height:percent(96),overflow:Overflow::scroll_y(),padding:UiRect::all(px(20)),flex_direction:FlexDirection::Column,row_gap:px(7),..default() },
+            Node { width:px(800),max_width:percent(96),max_height:percent(96),overflow:Overflow::scroll_y(),padding:UiRect::all(px(if shorts {14} else {20})),flex_direction:FlexDirection::Column,row_gap:px(7),..default() },
             BackgroundColor(Color::srgb_u8(30,45,59)),
         )).with_children(|panel| {
-            panel.spawn((label("RECORDING SETUP",25.0),Node {height:px(35),flex_shrink:0.0,..default()}));
-            panel.spawn((label("Start voice output in ChatGPT (Firefox or the desktop app), then refresh and select its exact active stream.",14.0),Node{min_height:px(40),flex_shrink:0.0,..default()}));
-            panel.spawn(Node {column_gap:px(10),height:px(38),flex_shrink:0.0,..default()}).with_children(|row|button(Action::Refresh,"Refresh sources",row));
-            panel.spawn((label("Jati / ChatGPT playback",17.0),Node{height:px(24),flex_shrink:0.0,..default()}));
-            panel.spawn((PlaybackLabel,label("Not selected",16.0),Node{min_height:px(28),flex_shrink:0.0,..default()}));
-            panel.spawn(Node {column_gap:px(10),height:px(38),flex_shrink:0.0,..default()}).with_children(|row|button(Action::NextPlayback,"Choose next playback stream",row));
-            panel.spawn((label("Oli / microphone",17.0),Node{height:px(24),flex_shrink:0.0,..default()}));
-            panel.spawn((MicLabel,label("Not selected",16.0),Node{min_height:px(28),flex_shrink:0.0,..default()}));
-            panel.spawn(Node {column_gap:px(10),height:px(38),flex_shrink:0.0,..default()}).with_children(|row|button(Action::NextMic,"Choose next microphone",row));
-            panel.spawn((Summary,label("Not prepared",16.0),Node{min_height:px(34),flex_shrink:0.0,..default()}));
-            panel.spawn((Meters,label("",15.0),Node{height:px(48),flex_shrink:0.0,..default()}));
-            panel.spawn(Node{column_gap:px(10),height:px(40),flex_shrink:0.0,..default()}).with_children(|row|{
-                button(Action::Prepare,"Prepare recording",row);button(Action::Stop,"Stop / Cancel",row);button(Action::Close,"Close (F3)",row);
+            panel.spawn((label("RECORDING SETUP",fs(25.0)),wrap(),Node {height:px(35),flex_shrink:0.0,..default()}));
+            panel.spawn((label("Start voice output in ChatGPT (Firefox or the desktop app), then refresh and select its exact active stream.",fs(14.0)),wrap(),Node{min_height:px(if narrow {64} else {40}),flex_shrink:0.0,..default()}));
+            panel.spawn(row()).with_children(|r|button(Action::Refresh,"Refresh sources",r,shorts));
+            panel.spawn((label("Jati / ChatGPT playback",fs(17.0)),wrap(),Node{height:px(24),flex_shrink:0.0,..default()}));
+            panel.spawn((PlaybackLabel,label("Not selected",fs(16.0)),wrap(),Node{min_height:px(28),flex_shrink:0.0,..default()}));
+            panel.spawn(row()).with_children(|r|button(Action::NextPlayback,"Choose next playback stream",r,shorts));
+            panel.spawn((label("Oli / microphone",fs(17.0)),wrap(),Node{height:px(24),flex_shrink:0.0,..default()}));
+            panel.spawn((MicLabel,label("Not selected",fs(16.0)),wrap(),Node{min_height:px(28),flex_shrink:0.0,..default()}));
+            panel.spawn(row()).with_children(|r|button(Action::NextMic,"Choose next microphone",r,shorts));
+            panel.spawn((Summary,label("Not prepared",fs(16.0)),wrap(),Node{min_height:px(if narrow {48} else {34}),flex_shrink:0.0,..default()}));
+            panel.spawn((Meters,label("",fs(15.0)),wrap(),Node{height:px(if narrow {72} else {48}),flex_shrink:0.0,..default()}));
+            panel.spawn(Node { height: if shorts { Val::Auto } else { px(40) }, ..row() }).with_children(|r|{
+                button(Action::Prepare,"Prepare recording",r,shorts);button(Action::Stop,"Stop / Cancel",r,shorts);button(Action::Close,"Close (F3)",r,shorts);
             });
-            panel.spawn((label("Prepare starts local meters and routing only. Once both channels are live, close this panel, hide diagnostics (H), and start/stop recording yourself in OBS. Match the microphone selected here in OBS.",13.0),Node{min_height:px(48),flex_shrink:0.0,..default()}));
+            panel.spawn((label("Prepare starts local meters and routing only. Once both channels are live, close this panel, hide diagnostics (H), and start/stop recording yourself in OBS. Match the microphone selected here in OBS.",fs(13.0)),wrap(),Node{min_height:px(if narrow {84} else {48}),flex_shrink:0.0,..default()}));
         });
     });
 }

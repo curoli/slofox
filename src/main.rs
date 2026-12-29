@@ -343,17 +343,24 @@ fn main() -> ExitCode {
 
 fn setup_overlay(mut commands: Commands, mut session: ResMut<Session>) {
     session.started = Instant::now();
+    let shorts = session.options.shorts;
     commands.spawn((
         DiagnosticsOverlay,
         Text::new(""),
-        TextFont::from_font_size(15.0),
+        TextLayout::linebreak(if shorts {
+            bevy::text::LineBreak::WordOrCharacter
+        } else {
+            bevy::text::LineBreak::WordBoundary
+        }),
+        TextFont::from_font_size(if shorts { 12.0 } else { 15.0 }),
         TextColor(Color::srgb_u8(221, 231, 234)),
         BackgroundColor(Color::srgba(0.03, 0.06, 0.09, 0.9)),
         Node {
             position_type: PositionType::Absolute,
-            left: px(16),
-            bottom: px(16),
-            padding: UiRect::all(px(12)),
+            left: px(if shorts { 9 } else { 16 }),
+            bottom: px(if shorts { 9 } else { 16 }),
+            max_width: if shorts { percent(95) } else { Val::Auto },
+            padding: UiRect::all(px(if shorts { 6 } else { 12 })),
             ..default()
         },
     ));
@@ -717,6 +724,21 @@ fn overlay(
         } else {
             Display::None
         };
+        if session.options.shorts {
+            // Diagnostics is a compact, naturally wrapping panel on narrow
+            // portrait windows, not the wide Classic status line.
+            text.0 = format!(
+                "SLOFOX / {}  {fps:.0} fps\nJati RMS {:.3}  mouth {:3.0}%\n{}\nOli RMS {:.3}  mouth {:3.0}%\n{}\nF2 settings  F3 recording\nF4/D Talk/Demo  H panel  Esc quit",
+                session.layout_label(),
+                session.levels[0],
+                session.poses[0].jaw_open * 100.0,
+                session.statuses[0],
+                session.levels[1],
+                session.poses[1].jaw_open * 100.0,
+                session.statuses[1]
+            );
+            continue;
+        }
         text.0 = format!(
             "SLOFOX  /  {}                         {fps:.0} fps\n\
              1  ChatGPT    RMS {:.3}    mouth {:3.0}%    {}\n\

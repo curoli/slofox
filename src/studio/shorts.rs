@@ -395,6 +395,14 @@ pub(super) fn setup_cameras(commands: &mut Commands) {
             Camera {
                 order: 1 + i as isize,
                 is_active: false,
+                // Both portraits draw to the same full-window render
+                // target. The left portrait initializes it; the right
+                // portrait must load rather than clear the left half.
+                clear_color: if i == 0 {
+                    bevy::camera::ClearColorConfig::Default
+                } else {
+                    bevy::camera::ClearColorConfig::None
+                },
                 ..default()
             },
             RenderLayers::from_layers(&[0, i + 1]),
@@ -414,6 +422,11 @@ pub(super) fn setup_cameras(commands: &mut Commands) {
         },
         IsDefaultUiCamera,
         RenderLayers::none(),
+        // Bevy keys intermediate view targets by the MSAA setting. All
+        // four cameras must use the SAME target configuration: otherwise
+        // the UI's no-clear camera loads unrelated/stale color contents
+        // while the 3D cameras draw to a different intermediate texture.
+        Msaa::Off,
     ));
     commands
         .spawn((
@@ -605,6 +618,40 @@ mod tests {
             d.step(raw, 0.01);
         }
     }
+    #[test]
+    fn camera_composition_shares_msaa_and_clears_exactly_once_per_layout() {
+        use bevy::ecs::world::CommandQueue;
+        let mut world = World::new();
+        let mut queue = CommandQueue::default();
+        setup_cameras(&mut Commands::new(&mut queue, &world));
+        queue.apply(&mut world);
+
+        let mut cameras = world.query::<(
+            &Camera,
+            &Msaa,
+            Option<&ShortCamera>,
+            Option<&IsDefaultUiCamera>,
+        )>();
+        let mut rows = cameras.iter(&world).collect::<Vec<_>>();
+        rows.sort_by_key(|(camera, _, _, _)| camera.order);
+        assert_eq!(rows.len(), 4);
+        for (_, msaa, _, _) in &rows {
+            assert_eq!(**msaa, Msaa::Off);
+        }
+        // Talk: the wide camera clears once, then the UI loads.
+        // Demo: the left portrait clears once; the right portrait and UI
+        // load previous draws in the same frame, not stale prior frames.
+        let clears = |c: &Camera| !matches!(c.clear_color, bevy::camera::ClearColorConfig::None);
+        assert!(rows[0].0.is_active && clears(rows[0].0));
+        assert!(matches!(rows[0].2, Some(ShortCamera(None))));
+        assert!(!rows[1].0.is_active && clears(rows[1].0));
+        assert!(matches!(rows[1].2, Some(ShortCamera(Some(0)))));
+        assert!(!rows[2].0.is_active && !clears(rows[2].0));
+        assert!(matches!(rows[2].2, Some(ShortCamera(Some(1)))));
+        assert!(rows[3].0.is_active && !clears(rows[3].0));
+        assert!(rows[3].3.is_some());
+    }
+
     #[test]
     fn no_new_closeup_during_release_debounce() {
         let mut d = Director::default();

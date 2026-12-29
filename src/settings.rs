@@ -100,7 +100,7 @@ impl Field {
             Self::MouthMode => "Mouth animation",
             Self::Portrait => "Portrait framing",
             Self::StudioLayout => "Studio layout (F4)",
-            Self::ShortsGap => "Shorts host gap (0–0.30)",
+            Self::ShortsGap => "Shorts host gap (0-0.30)",
             Self::DemoScreen => "Demo monitor image (PNG path)",
             Self::Christmas => "Christmas decorations",
             Self::Cartoon => "Cartoon 3D model (prototype)",
@@ -326,6 +326,24 @@ fn text_label(value: &str, size: f32) -> impl Bundle {
 }
 
 pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
+    let shorts = session.options.shorts;
+    let narrow = shorts && session.options.shorts_width <= 420;
+    let height = |classic| if shorts { Val::Auto } else { px(classic) };
+    let min_height = |shorts_size| if shorts { px(shorts_size) } else { Val::Auto };
+    let fs = |classic: f32| {
+        if shorts {
+            (classic - 2.0).max(12.0)
+        } else {
+            classic
+        }
+    };
+    let wrap = || {
+        TextLayout::linebreak(if shorts {
+            bevy::text::LineBreak::WordOrCharacter
+        } else {
+            bevy::text::LineBreak::WordBoundary
+        })
+    };
     commands.spawn((
         Panel, GlobalZIndex(10),
         Node {
@@ -346,29 +364,42 @@ pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
             },
             BackgroundColor(Color::srgb_u8(30, 45, 59)),
         )).with_children(|panel| {
-            panel.spawn((text_label("SLOFOX SETTINGS", 23.0), Node { height: px(32), flex_shrink: 0.0, ..default() }));
-            panel.spawn((text_label("Click or use Tab. Enter applies/toggles; Escape cancels; wheel scrolls.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("SLOFOX SETTINGS", fs(23.0)), wrap(), Node { height: height(32), min_height: min_height(30), flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Click or use Tab. Enter applies/toggles; Escape cancels; wheel scrolls.", fs(13.0)), wrap(), Node { height: if shorts { px(if narrow { 38 } else { 34 }) } else { px(24) }, flex_shrink: 0.0, ..default() }));
             for field in Field::ALL.into_iter().filter(|f| f.visible(session.options.shorts)) {
+                // In a narrow portrait, reserve enough height for wrapped
+                // labels and paths. A fixed Classic-height row cannot
+                // contain a three-line label; the menu already scrolls.
+                let row_height = if shorts {
+                    if matches!(field, Field::Subtitle | Field::DemoScreen) {
+                        if narrow { 112.0 } else { 70.0 }
+                    } else if narrow { 54.0 } else { 38.0 }
+                } else { 28.0 };
                 panel.spawn(Node {
-                    display: Display::Flex, height: px(28), flex_shrink: 0.0,
+                    display: Display::Flex, height: px(row_height), flex_shrink: 0.0,
                     align_items: AlignItems::Center, column_gap: px(8),
                     ..default()
                 }).with_children(|row| {
-                    row.spawn((text_label(field.label(), 15.0), Node { width: percent(40), height: px(23), flex_shrink: 0.0, ..default() }));
+                    row.spawn((text_label(field.label(), fs(15.0)), wrap(), Node { width: percent(if shorts { 43 } else { 40 }), height: if shorts { Val::Auto } else { px(23) }, min_height: min_height(23), flex_shrink: 0.0, ..default() }));
                     row.spawn((field, Button, Node {
-                        flex_grow: 1.0, min_width: px(0), height: px(24), ..button_style()
+                        flex_grow: 1.0, min_width: px(0), height: if shorts { px(row_height-4.0) } else { px(24) },
+                        ..button_style()
                     }, BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|button| {
-                        button.spawn((ValueLabel(field), text_label("", 15.0)));
+                        if shorts {
+                            button.spawn((ValueLabel(field), text_label("", fs(15.0)), wrap(), Node { width: percent(100), min_width: px(0), flex_shrink: 1.0, ..default() }));
+                        } else {
+                            button.spawn((ValueLabel(field), text_label("", 15.0)));
+                        }
                     });
                 });
             }
-            panel.spawn((Status, text_label("", 13.0), Node { height: px(23), flex_shrink: 0.0, ..default() }));
-            panel.spawn((text_label("Formant scales and terminal diagnostics apply on the next Prepare. F3 opens recording setup.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
-            panel.spawn(Node { column_gap: px(10), height: px(32), flex_shrink: 0.0, ..default() }).with_children(|row| {
-                row.spawn((Save, Button, button_style(), BackgroundColor(Color::srgb_u8(38, 101, 84)))).with_children(|b| { b.spawn(text_label("Apply edit", 15.0)); });
-                row.spawn((SaveTuning, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Save tuning", 15.0)); });
-                row.spawn((OpenRecording, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Recording setup (F3)", 15.0)); });
-                row.spawn((Close, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Close settings (F2)", 15.0)); });
+            panel.spawn((Status, text_label("", fs(13.0)), wrap(), Node { height: if shorts { px(if narrow { 54 } else { 36 }) } else { px(23) }, flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Formant scales and terminal diagnostics apply on the next Prepare. F3 opens recording setup.", fs(13.0)), wrap(), Node { height: if shorts { px(if narrow { 60 } else { 42 }) } else { px(24) }, flex_shrink: 0.0, ..default() }));
+            panel.spawn(Node { column_gap: px(10), row_gap: if shorts { px(6) } else { px(0) }, height: height(32), min_height: min_height(32), flex_wrap: if shorts { FlexWrap::Wrap } else { FlexWrap::NoWrap }, flex_shrink: 0.0, ..default() }).with_children(|row| {
+                row.spawn((Save, Button, button_style(), BackgroundColor(Color::srgb_u8(38, 101, 84)))).with_children(|b| { b.spawn(text_label("Apply edit", fs(15.0))); });
+                row.spawn((SaveTuning, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Save tuning", fs(15.0))); });
+                row.spawn((OpenRecording, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Recording setup (F3)", fs(15.0))); });
+                row.spawn((Close, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Close settings (F2)", fs(15.0))); });
             });
         });
     });
@@ -674,7 +705,11 @@ pub(crate) fn refresh(
                 value
             }
         };
-        let value = compact(&value, 54);
+        let mut value = compact(&value, 54);
+        if session.options.shorts {
+            // The bundled monospace font may not contain the ellipsis glyph.
+            value = value.replace('…', "...");
+        }
         if text.0 != value {
             text.0 = value;
         }
