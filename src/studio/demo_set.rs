@@ -119,7 +119,7 @@ pub(crate) struct TalkChair;
 pub(crate) struct ScreenSurface;
 
 pub(crate) fn advance(time: Res<Time>, mut session: ResMut<crate::Session>) {
-    if session.options.demo_setup_preview {
+    if session.options.demo_setup_preview || session.options.shorts {
         return;
     }
     let layout = if session.options.cartoon_art
@@ -138,7 +138,7 @@ pub(crate) fn update(
     mut moving: Query<(&MovingSet, &mut Transform, &mut Visibility), Without<TalkChair>>,
     mut talk: Query<&mut Visibility, With<TalkChair>>,
 ) {
-    if session.options.demo_setup_preview {
+    if session.options.demo_setup_preview || session.options.shorts {
         return;
     }
     let t = session.layout.progress();
@@ -190,7 +190,7 @@ pub(crate) fn update_screen(
     mut images: ResMut<Assets<Image>>,
     mut last_screen: Local<Option<Option<std::path::PathBuf>>>,
 ) {
-    if session.options.demo_setup_preview {
+    if session.options.demo_setup_preview || session.options.shorts {
         return;
     }
     let path = &session.options.demo_screen;

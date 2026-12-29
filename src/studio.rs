@@ -21,6 +21,7 @@ mod desk;
 pub mod gestures;
 mod portrait;
 mod sculpt;
+pub(crate) mod shorts;
 
 pub use attention::HeadAttention;
 
@@ -899,6 +900,7 @@ pub fn setup(
     let demo_setup_preview = session
         .as_ref()
         .is_some_and(|s| s.options.demo_setup_preview);
+    let shorts_mode = session.as_ref().is_some_and(|s| s.options.shorts);
     let wide_studio =
         demo_setup_preview || session.as_ref().is_some_and(|s| s.options.layered_avatars);
     let cartoon_assets = if files.as_ref().is_some_and(|f| f.has_glb()) {
@@ -927,82 +929,91 @@ pub fn setup(
         ..default()
     });
 
-    object(
-        &mut commands,
-        None,
-        &geometry.cube,
-        &floor,
-        Transform::from_xyz(0.0, -0.06, 0.0).with_scale(if wide_studio {
-            Vec3::new(14.0, 0.1, 12.0)
-        } else {
-            Vec3::new(10.0, 0.1, 8.0)
-        }),
-    );
-    object(
-        &mut commands,
-        None,
-        &geometry.cube,
-        &navy,
-        Transform::from_xyz(0.0, if wide_studio { 2.75 } else { 2.0 }, -1.8).with_scale(
-            if wide_studio {
-                Vec3::new(14.0, 5.5, 0.1)
+    if shorts_mode {
+        shorts::setup_background(
+            &mut commands,
+            &geometry,
+            &mut meshes,
+            &mut images,
+            &mut materials,
+        );
+    } else {
+        object(
+            &mut commands,
+            None,
+            &geometry.cube,
+            &floor,
+            Transform::from_xyz(0.0, -0.06, 0.0).with_scale(if wide_studio {
+                Vec3::new(14.0, 0.1, 12.0)
             } else {
-                Vec3::new(10.0, 4.0, 0.1)
-            },
-        ),
-    );
-    let columns = if wide_studio { 23 } else { 12 };
-    for column in -columns..=columns {
+                Vec3::new(10.0, 0.1, 8.0)
+            }),
+        );
         object(
             &mut commands,
             None,
             &geometry.cube,
-            &panel,
-            Transform::from_xyz(column as f32 * 0.30, 1.9, -1.69)
-                .with_scale(Vec3::new(0.045, 3.5, 0.07)),
+            &navy,
+            Transform::from_xyz(0.0, if wide_studio { 2.75 } else { 2.0 }, -1.8).with_scale(
+                if wide_studio {
+                    Vec3::new(14.0, 5.5, 0.1)
+                } else {
+                    Vec3::new(10.0, 4.0, 0.1)
+                },
+            ),
         );
-    }
-    for side in [-1.0, 1.0] {
-        object(
-            &mut commands,
-            None,
-            &geometry.cube,
-            if side < 0.0 { &teal } else { &gold },
-            Transform::from_xyz(side * 2.3, 1.9, -1.60).with_scale(Vec3::new(0.025, 2.5, 0.05)),
-        );
-        if !demo_setup_preview {
-            let chair = object(
+        let columns = if wide_studio { 23 } else { 12 };
+        for column in -columns..=columns {
+            object(
                 &mut commands,
                 None,
                 &geometry.cube,
-                &edge,
-                Transform::from_xyz(side * 0.76, 1.0, -0.29)
-                    .with_rotation(Quat::from_rotation_y(demo_set::chair_yaw(side)))
-                    .with_scale(Vec3::new(0.62, 0.95, 0.13)),
+                &panel,
+                Transform::from_xyz(column as f32 * 0.30, 1.9, -1.69)
+                    .with_scale(Vec3::new(0.045, 3.5, 0.07)),
             );
-            commands.entity(chair).insert(demo_set::TalkChair);
         }
+        for side in [-1.0, 1.0] {
+            object(
+                &mut commands,
+                None,
+                &geometry.cube,
+                if side < 0.0 { &teal } else { &gold },
+                Transform::from_xyz(side * 2.3, 1.9, -1.60).with_scale(Vec3::new(0.025, 2.5, 0.05)),
+            );
+            if !demo_setup_preview {
+                let chair = object(
+                    &mut commands,
+                    None,
+                    &geometry.cube,
+                    &edge,
+                    Transform::from_xyz(side * 0.76, 1.0, -0.29)
+                        .with_rotation(Quat::from_rotation_y(demo_set::chair_yaw(side)))
+                        .with_scale(Vec3::new(0.62, 0.95, 0.13)),
+                );
+                commands.entity(chair).insert(demo_set::TalkChair);
+            }
+        }
+        let tabletop = meshes.add(desk::tabletop());
+        let apron = meshes.add(desk::apron());
+        object(&mut commands, None, &tabletop, &wood, Transform::default());
+        object(&mut commands, None, &apron, &edge, Transform::default());
+        object(
+            &mut commands,
+            None,
+            &geometry.cube,
+            &teal,
+            Transform::from_xyz(0.0, 0.85, 1.125).with_scale(Vec3::new(1.5, 0.016, 0.012)),
+        );
+
+        object(
+            &mut commands,
+            None,
+            &geometry.cube,
+            &edge,
+            Transform::from_xyz(0.0, 0.29, 0.67).with_scale(Vec3::new(1.2, 0.58, 0.60)),
+        );
     }
-    let tabletop = meshes.add(desk::tabletop());
-    let apron = meshes.add(desk::apron());
-    object(&mut commands, None, &tabletop, &wood, Transform::default());
-    object(&mut commands, None, &apron, &edge, Transform::default());
-    object(
-        &mut commands,
-        None,
-        &geometry.cube,
-        &teal,
-        Transform::from_xyz(0.0, 0.85, 1.125).with_scale(Vec3::new(1.5, 0.016, 0.012)),
-    );
-
-    object(
-        &mut commands,
-        None,
-        &geometry.cube,
-        &edge,
-        Transform::from_xyz(0.0, 0.29, 0.67).with_scale(Vec3::new(1.2, 0.58, 0.60)),
-    );
-
     let white = matte(&mut materials, Color::srgb_u8(246, 239, 220));
     let body_material = matte(&mut materials, Color::WHITE);
     let dark = matte(&mut materials, Color::srgb_u8(32, 21, 26));
@@ -1058,12 +1069,16 @@ pub fn setup(
                     (
                         config,
                         session.as_ref().is_some_and(|s| s.options.layered_avatars),
+                        shorts_mode,
                     ),
                     server,
                     (&mut meshes, art_materials),
                     (&mut images, &mut materials),
                 );
             }
+        }
+        if shorts_mode {
+            continue;
         }
         let horizontal = if index == 0 { -0.76 } else { 0.76 };
         object(
@@ -1100,25 +1115,27 @@ pub fn setup(
         );
     }
 
-    decor::setup(
-        &mut commands,
-        &geometry,
-        &mut meshes,
-        &mut images,
-        &mut materials,
-        &signs,
-    );
-
-    christmas::setup(&mut commands, &geometry, &mut meshes, &mut materials);
-    if wide_studio {
-        demo_set::setup(
+    if !shorts_mode {
+        decor::setup(
             &mut commands,
             &geometry,
             &mut meshes,
             &mut images,
             &mut materials,
-            demo_setup_preview,
+            &signs,
         );
+
+        christmas::setup(&mut commands, &geometry, &mut meshes, &mut materials);
+        if wide_studio {
+            demo_set::setup(
+                &mut commands,
+                &geometry,
+                &mut meshes,
+                &mut images,
+                &mut materials,
+                demo_setup_preview,
+            );
+        }
     }
 
     commands.insert_resource(GlobalAmbientLight {
@@ -1153,17 +1170,21 @@ pub fn setup(
         },
         Transform::from_xyz(2.0, 2.5, -0.6),
     ));
-    commands.spawn((
-        StudioCamera,
-        Camera3d::default(),
-        bevy::post_process::bloom::Bloom {
-            intensity: 0.08,
-            ..bevy::post_process::bloom::Bloom::NATURAL
-        },
-        NoIndirectDrawing,
-        Msaa::Sample4,
-        Transform::from_xyz(0.0, 2.32, 3.85).looking_at(Vec3::new(0.0, 1.64, 0.0), Vec3::Y),
-    ));
+    if shorts_mode {
+        shorts::setup_cameras(&mut commands);
+    } else {
+        commands.spawn((
+            StudioCamera,
+            Camera3d::default(),
+            bevy::post_process::bloom::Bloom {
+                intensity: 0.08,
+                ..bevy::post_process::bloom::Bloom::NATURAL
+            },
+            NoIndirectDrawing,
+            Msaa::Sample4,
+            Transform::from_xyz(0.0, 2.32, 3.85).looking_at(Vec3::new(0.0, 1.64, 0.0), Vec3::Y),
+        ));
+    }
 }
 
 #[cfg(test)]

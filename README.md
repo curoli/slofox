@@ -463,6 +463,46 @@ Slofox starts two `pw-record` subprocesses and reads raw mono float audio at
 selection is done at startup; after unplugging a device or restarting PipeWire,
 restart the app. Capture failures appear in diagnostics and the terminal.
 
+## Classic and vertical Shorts studio
+
+![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-anatomical-contours.png)
+
+Both aspect ratios use the same executable. Start **Classic** without
+additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
+`--shorts` (720 × 1280, 9:16). Use `--shorts-width 540` for a laptop-sized
+540 × 960 window. Close and restart Slofox to change aspect ratio; F4 / D
+switches Talk and Demo within the current aspect ratio, not Classic/Shorts.
+Desktop launchers can provide one entry per mode. Stop recording before
+changing aspect ratio and use the matching OBS canvas. The two modes share the
+same speech, gaze, blink and lip animations; Shorts has new static standing
+body art with separate inward arms ready for future gesture effects.
+
+- Talk starts in the full-length two-host view. After approximately 3.2 seconds
+  of uninterrupted single-speaker activity, it alternates between that
+  speaker's close-up and the full-length view every 3.2 seconds. Speech
+  onset/release are debounced independently of jaw animation to avoid cuts
+  during short word gaps. Overlap or silence returns to the full-length view.
+- **F4 / D** (or **F2 → Studio layout**) switches to Demo. The top half is
+  reserved for the local demo PNG, fitted without stretching; each bottom
+  quarter is a separate, fixed portrait view of one host. The automatic
+  director is disabled in Demo. **F2 → Shorts host gap** changes the separation
+  in Talk; `--shorts-gap` sets its initial value (0–0.30). This setting is
+  session-local. **F3** prepares the same two audio sources as Classic.
+- The window preview is not a new OBS profile; configure a separate 9:16
+  OBS canvas if recording Shorts. No OBS settings are changed automatically.
+
+![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-anatomical-contours.png)
+![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-anatomical-contours.png)
+![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-anatomical-contours.png)
+
+For deterministic visual inspection without any microphone or playback capture:
+
+```sh
+cargo run --locked -- --shorts --demo --shorts-view wide --clean
+cargo run --locked -- --shorts --demo --shorts-view jati --clean
+cargo run --locked -- --shorts --demo --studio-layout demo --demo-screen /path/to/image.png --clean
+```
+
 ## Talk and Demo studio layouts
 
 ![Demo layout, showing a Xieqi example move on the screen](docs/demo-layout-preview-2026-12-29-separated-head.png)

@@ -95,7 +95,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         separated_alpha = mix(a.a,b.a,blend);
         // Reconstruct a single lower contour where both central jaw
         // guides exist. This does not touch the rear layer or the lips.
-        if layer.x == 3.0 {
+        if layer.x == 3.0 && (layer.w == 4.0 || layer.w == 5.0) && blend > 0.0001 && blend < 0.9999 {
+            // The input textures contain the signed distance to their ACTUAL
+            // authored face alpha in a common normalized coordinate system.
+            // Blending signed distances creates one moving contour instead of
+            // two semitransparent face outlines. Exact gaze keys and interior
+            // color are untouched. Restrict it to the cheek / lower jaw.
+            let da = (textureSample(mask_from,from_sampler,in.uv).a - 0.5) * 0.064;
+            let db = (textureSample(mask_to,to_sampler,in.uv_b).a - 0.5) * 0.064;
+            let distance = mix(da, db, blend);
+            let edge_width = max(fwidth(distance), 0.0012);
+            let contour = smoothstep(-edge_width, edge_width, distance);
+            let lower_face = smoothstep(0.255, 0.28, min(in.uv.y,in.uv_b.y))
+                * (1.0-smoothstep(0.415,0.435,max(in.uv.y,in.uv_b.y)));
+            let contour_weight = smoothstep(0.0,0.12,4.0*blend*(1.0-blend)) * lower_face;
+            if max(a.a,b.a) > 0.001 && min(a.a,b.a) < 0.998 {
+                separated_alpha = mix(separated_alpha, min(contour,max(a.a,b.a)), contour_weight);
+            }
+        } else if layer.x == 3.0 && layer.w != 4.0 && layer.w != 5.0 {
             let ma=textureSample(mask_from,from_sampler,in.uv);
             let mb=textureSample(mask_to,to_sampler,in.uv_b);
             if ma.b>0.30 && mb.b>0.30 && blend>0.0001 && blend<0.9999 {
@@ -177,7 +194,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let keep_head = select(1.0-layer.z*smoothstep(cutoff.x,cutoff.y,in.color.g), 1.0, separate_oli_head);
     let opacity = clamp(params.y, 0.0, 1.0) * in.color.a * keep_head;
     var rgb = mixed.rgb / max(mixed.a, 0.00001);
-    if layer.z > 0.5 && layer.w < 0.5 && layer.x > 0.5 {
+    if layer.z > 0.5 && (layer.w < 0.5 || layer.w == 4.0) && layer.x > 0.5 {
         // Grade the very same animated Jati face, matching the warmer
         // seated body. This touches neither transparency nor geometry.
         let srgb = pow(max(rgb, vec3(0.0)), vec3(1.0/2.2));
