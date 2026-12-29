@@ -4,7 +4,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 
 pub const TITLE: &str = "AI Talks with Jati & Oli";
 pub const DEFAULT_SUBTITLE: &str = "An AI and a human talk about AI and humans";
@@ -14,18 +14,32 @@ const FONT_DATA: &[u8] = include_bytes!("../assets/studio/DejaVuSans-Bold.ttf");
 pub struct StudioSigns {
     pub subtitle: String,
     pub date: NaiveDate,
+    pub time: NaiveTime,
 }
 
 impl Default for StudioSigns {
     fn default() -> Self {
+        let now = Local::now();
         Self {
             subtitle: DEFAULT_SUBTITLE.into(),
-            date: Local::now().date_naive(),
+            date: now.date_naive(),
+            time: NaiveTime::from_hms_opt(now.hour(), now.minute(), 0).unwrap(),
         }
     }
 }
 
 impl StudioSigns {
+    /// Resolve the selected wall-clock time in the computer's local time zone.
+    /// On the repeated hour at the end of DST choose the earlier occurrence;
+    /// a skipped local time at the beginning of DST is rejected by the editor.
+    pub fn utc_datetime(&self) -> Result<NaiveDateTime, &'static str> {
+        Local
+            .from_local_datetime(&self.date.and_time(self.time))
+            .earliest()
+            .map(|moment| moment.naive_utc())
+            .ok_or("Date and time do not exist in the local time zone")
+    }
+
     pub fn title_label(&self) -> String {
         format!("{TITLE}\n{}", self.subtitle)
     }

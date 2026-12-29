@@ -43,6 +43,8 @@ pub struct Options {
     pub subtitle: String,
     #[arg(long, value_parser = calendar_date, help = "Calendar date as YYYY-MM-DD (default: local date at startup)")]
     pub calendar_date: Option<chrono::NaiveDate>,
+    #[arg(long, value_parser = calendar_time, help = "Studio time as HH:MM in local time (default: local time at startup)")]
+    pub calendar_time: Option<chrono::NaiveTime>,
     #[arg(long, conflicts_with_all = ["demo_setup_preview", "cartoon_avatars", "classic_avatars", "cartoon_model_dir"], help = "Vertical 9:16 Shorts studio with standing hosts")]
     pub shorts: bool,
     #[arg(long, default_value_t = 720, value_parser = shorts_width, help = "Shorts window width (multiples of 9, height is 16:9 relative to width)")]
@@ -239,6 +241,15 @@ fn calendar_date(value: &str) -> Result<chrono::NaiveDate, String> {
     Ok(date)
 }
 
+fn calendar_time(value: &str) -> Result<chrono::NaiveTime, String> {
+    let time = chrono::NaiveTime::parse_from_str(value, "%H:%M")
+        .map_err(|_| "expected a valid time as HH:MM (24-hour clock)")?;
+    if time.format("%H:%M").to_string() != value {
+        return Err("expected a valid time as HH:MM (24-hour clock)".into());
+    }
+    Ok(time)
+}
+
 fn demo_gaze(value: &str) -> Result<f32, String> {
     let number: f32 = value.parse().map_err(|_| "expected a number")?;
     if number.is_finite() && (0.0..=2.0).contains(&number) {
@@ -431,6 +442,21 @@ mod tests {
             "17.10.2026",
         ] {
             assert!(Options::try_parse_from(["slofox", "--calendar-date", invalid]).is_err());
+        }
+    }
+
+    #[test]
+    fn studio_time_is_optional_and_validated_as_local_24_hour_time() {
+        assert!(Options::parse_from(["slofox"]).calendar_time.is_none());
+        for valid in ["00:00", "12:30", "23:59"] {
+            let options = Options::try_parse_from(["slofox", "--calendar-time", valid]).unwrap();
+            assert_eq!(
+                options.calendar_time.unwrap().format("%H:%M").to_string(),
+                valid
+            );
+        }
+        for invalid in ["24:00", "00:60", "1:30", "12:00:00", "12.30", "noon"] {
+            assert!(Options::try_parse_from(["slofox", "--calendar-time", invalid]).is_err());
         }
     }
 

@@ -309,16 +309,22 @@ cargo run --locked -- --demo --clean --portrait-preview
 
 ![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-29-separated-head.png)
 
-Set the wall subtitle and calendar date with startup options, for example:
+Set the wall subtitle, studio date and local time with startup options, for example:
 
 ```sh
-cargo run --locked -- --demo --subtitle "Sonderausgabe: Iris hat Geburtstag" --calendar-date 2026-10-17
+cargo run --locked -- --demo --subtitle "Sonderausgabe" --calendar-date 2026-10-17
+cargo run --locked -- --shorts --demo --calendar-date 2027-01-01 --calendar-time 00:00
 ```
 
-Omit `--calendar-date` to use today's local date, including when recording live
-audio. Dates must be valid `YYYY-MM-DD` values. Use `--subtitle ""` for no subtitle.
-The date defaults to startup, and both date and subtitle can be changed
-through the in-app settings menu. Long subtitles are automatically scaled to fit the physical sign.
+Omit `--calendar-date` and `--calendar-time` to use the computer's local date
+and time at startup (the studio timestamp remains fixed for the session).
+Dates must be valid `YYYY-MM-DD` values, and times must be `HH:MM` (24-hour
+local clock). Both are shown, even when automatic, in F2 as **Studio date**
+and **Studio time**; editing one preserves the other. Blank resets the
+respective setting to the current local date/time. A skipped local time
+during the spring DST transition is rejected; for the repeated hour in
+autumn the earlier occurrence is selected. Use `--subtitle ""` for no subtitle.
+Long subtitles are automatically scaled to fit the physical sign.
 
 Title and calendar textures are generated directly in Rust at startup using
 the bundled DejaVu Sans Bold font (see `assets/studio/FONT-LICENSE.txt`);
@@ -465,7 +471,7 @@ restart the app. Capture failures appear in diagnostics and the terminal.
 
 ## Classic and vertical Shorts studio
 
-![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-ballroom.png)
+![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-moon.png)
 
 Both aspect ratios use the same executable. Start **Classic** without
 additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
@@ -484,7 +490,29 @@ same speech, gaze, blink and lip animations; Shorts has new static standing
 body art with separate inward arms ready for future gesture effects. The Shorts
 background is a shared, embedded moonlit ballroom illustration (original
 AI-generated PNG) with a tall arched window and parquet floor, unchanged
-between Talk, single-speaker views and Demo.
+between Talk, single-speaker views and Demo. The Moon's illuminated
+fraction is calculated offline for the selected studio date and local time
+(`--calendar-date`, `--calendar-time` or **F2 → Studio date / Studio time**),
+converted to UTC using the computer's local timezone and using approximate
+solar and lunar ephemerides. Its spherical terminator shades the original disc
+without re-generating the room or moving the Moon. The bright side follows a
+stylized continuous orientation: near full Moon it
+points right when waxing, left when waning; with decreasing illumination
+it tilts downwards, reaching straight down at new Moon. Half Moon is tilted
+45 degrees. This changes only the terminator orientation, not its lit area;
+location-specific sky orientation, altitude and eclipses are not simulated.
+Changing the date or time refreshes the same background in all views immediately.
+No network call or new dependency is required.
+
+![Slofox Moon phases at selected dates and local times](docs/shorts-calendar-moon-phases-2026-12-29.png)
+
+![Shorts New Year toast at local midnight](docs/shorts-new-year-midnight-preview-2027-01-01.png)
+
+![F2 studio date and time settings](docs/shorts-studio-date-time-settings-2027-01-01.png)
+
+Astronomical references: [USNO solar coordinates](https://aa.usno.navy.mil/faq/sun_approx),
+[NASA NTRS 19890007522 Appendix H](https://ntrs.nasa.gov/api/citations/19890007522/downloads/19890007522.pdf),
+and [USNO primary phase dates](https://aa.usno.navy.mil/calculated/moon/phases?date=2026-12-01&format=p&nump=8).
 
 - Talk starts in the full-length two-host view. After around 0.65 seconds
   of sole-speaker activity, it cuts to that speaker's close-up. While the
@@ -517,17 +545,17 @@ between Talk, single-speaker views and Demo.
 - The window preview is not a new OBS profile; configure a separate 9:16
   OBS canvas if recording Shorts. No OBS settings are changed automatically.
 
-![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-ballroom.png)
-![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-ballroom.png)
-![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-ballroom.png)
+![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-moon.png)
+![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-moon.png)
+![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-moon.png)
 
 The optional tonic pose in the actual Shorts window:
 
-![Shorts Talk with lavender tonics](docs/shorts-talk-preview-2026-12-29-tonic.png)
+![Shorts Talk with lavender tonics](docs/shorts-talk-preview-2026-12-29-moon-tonic.png)
 
-![Jati portrait crop with tonic pose](docs/shorts-jati-portrait-preview-2026-12-29-tonic.png)
-![Oli portrait crop with tonic pose](docs/shorts-oli-portrait-preview-2026-12-29-tonic.png)
-![Shorts Demo with tonic pose and unchanged portrait crops](docs/shorts-demo-preview-2026-12-29-tonic.png)
+![Jati portrait crop with tonic pose](docs/shorts-jati-portrait-preview-2026-12-29-moon-tonic.png)
+![Oli portrait crop with tonic pose](docs/shorts-oli-portrait-preview-2026-12-29-moon-tonic.png)
+![Shorts Demo with tonic pose and unchanged portrait crops](docs/shorts-demo-preview-2026-12-29-moon-tonic.png)
 
 For deterministic visual inspection without any microphone or playback capture:
 
@@ -584,10 +612,10 @@ longer select a different camera. Demo uses the bundled layered artwork.
 | Esc | Cancel the active menu edit, close settings, or quit when settings are closed |
 
 Press **F2** to open the settings menu, including while using `--clean`.
-Click a subtitle, date, gain, RMS threshold, mouth delay or frame-rate value,
+Click a subtitle, date, time, gain, RMS threshold, mouth delay or frame-rate value,
 type a replacement and press **Enter** or **Apply edit**. Use **Tab** /
 **Shift+Tab** to move between values and **Enter** to operate toggles. An empty date uses
-today's local date; an empty subtitle hides the subtitle. Invalid entries are
+today's local date; a blank time resets to the current local time. An empty subtitle hides the subtitle. Invalid entries are
 not applied: the menu uses the same validation as the command line.
 Click the mouth mode, portrait framing or diagnostics toggle to
 change it immediately. In a smaller window, scroll the menu with the mouse
@@ -601,7 +629,7 @@ existing captures are running. **Save tuning** explicitly saves only numeric and
 animation settings into `~/.config/slofox/tuning.json` (or `$XDG_CONFIG_HOME`).
 The next idle managed launch loads those saved defaults; explicit CLI tuning
 values take precedence. No audio, app/media titles, selected devices, studio
-subtitle/date or command-only flags are saved. Without Save tuning, changes are
+subtitle/date/time or command-only flags are saved. Without Save tuning, changes are
 session-local. Demo and legacy CLI launches keep their command-line behavior.
 
 ```sh

@@ -19,6 +19,7 @@ pub(crate) use decor::refresh_signs;
 pub(crate) mod demo_set;
 mod desk;
 pub mod gestures;
+mod moon;
 mod portrait;
 mod sculpt;
 pub(crate) mod shorts;
@@ -930,7 +931,13 @@ pub fn setup(
     });
 
     if shorts_mode {
-        shorts::setup_background(&mut commands, &mut meshes, &mut images, &mut materials);
+        shorts::setup_background(
+            &mut commands,
+            &mut meshes,
+            &mut images,
+            &mut materials,
+            signs.utc_datetime().expect("validated studio timestamp"),
+        );
     } else {
         object(
             &mut commands,

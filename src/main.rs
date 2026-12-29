@@ -198,12 +198,16 @@ fn main() -> ExitCode {
             };
         }
     }
+    let defaults = slofox::signs::StudioSigns::default();
     let signs = slofox::signs::StudioSigns {
         subtitle: options.subtitle.clone(),
-        date: options
-            .calendar_date
-            .unwrap_or_else(|| chrono::Local::now().date_naive()),
+        date: options.calendar_date.unwrap_or(defaults.date),
+        time: options.calendar_time.unwrap_or(defaults.time),
     };
+    if let Err(error) = signs.utc_datetime() {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
     let cartoon_models = if options.layered_avatars && options.cartoon_avatars {
         // Explicit local GLB startup may switch back to the current bundled
         // layered artwork through F2, never apply its masks to custom art.
@@ -309,6 +313,7 @@ fn main() -> ExitCode {
                     recording_ui::poll,
                     settings::refresh,
                     studio::refresh_signs,
+                    studio::shorts::update_moon,
                     studio::refresh_theme,
                     update_audio,
                     recording_ui::refresh,

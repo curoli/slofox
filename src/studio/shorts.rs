@@ -7,7 +7,9 @@ use bevy::{
     render::view::NoIndirectDrawing,
     window::PrimaryWindow,
 };
+use chrono::NaiveDateTime;
 use slofox::config::{ShortsView, StudioLayout};
+use slofox::signs::StudioSigns;
 
 // Enter a close-up promptly, then favour the active speaker over the
 // occasional wider establishing shot. Count speaking time, not jaw motion.
@@ -279,12 +281,59 @@ pub(crate) fn update_drinks(
 const BALLROOM_HEIGHT: f32 = 4.2;
 const BALLROOM_WIDTH: f32 = BALLROOM_HEIGHT * (2.0 / 3.0);
 const BALLROOM_CENTER_Y: f32 = HEIGHTS[1] * 0.5;
+const BALLROOM_PLATE: &[u8] = include_bytes!("../../assets/studio/shorts-ballroom-moonlight.png");
+
+#[derive(Component)]
+pub(crate) struct MoonBackdrop {
+    texture: Handle<Image>,
+    utc: NaiveDateTime,
+}
+
+fn ballroom_for_moment(utc: NaiveDateTime) -> Image {
+    let mut plate = image(BALLROOM_PLATE);
+    assert_eq!((plate.width(), plate.height()), (1024, 1536));
+    let phase = super::moon::for_moment(utc);
+    super::moon::shade_rgba(
+        plate.data.as_mut().expect("bundled ballroom pixel data"),
+        phase,
+    );
+    info!(
+        "Shorts moon: {utc} UTC, {:.1}% illuminated",
+        100.0 * phase.fraction()
+    );
+    plate
+}
+
+/// Date and time share the existing studio settings. Re-decode the
+/// original only when the selected instant changes, not on subtitle edits
+/// or every frame; all camera views retain the same texture handle.
+pub(crate) fn update_moon(
+    signs: Res<StudioSigns>,
+    mut images: ResMut<Assets<Image>>,
+    mut plates: Query<&mut MoonBackdrop>,
+) {
+    if !signs.is_changed() {
+        return;
+    }
+    let Ok(utc) = signs.utc_datetime() else {
+        return;
+    };
+    for mut plate in &mut plates {
+        if plate.utc != utc
+            && let Some(mut texture) = images.get_mut(&plate.texture)
+        {
+            *texture = ballroom_for_moment(utc);
+            plate.utc = utc;
+        }
+    }
+}
 
 pub(super) fn setup_background(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     images: &mut Assets<Image>,
     materials: &mut Assets<StandardMaterial>,
+    utc: NaiveDateTime,
 ) {
     // A soft contact shadow beneath each standing figure prevents the
     // silhouettes appearing to float in front of the vertical backdrop.
@@ -328,11 +377,9 @@ pub(super) fn setup_background(
         );
         commands.entity(shadow).insert(ShortShadow(index));
     }
-    let backdrop = images.add(image(include_bytes!(
-        "../../assets/studio/shorts-ballroom-moonlight.png"
-    )));
+    let backdrop = images.add(ballroom_for_moment(utc));
     let back = materials.add(StandardMaterial {
-        base_color_texture: Some(backdrop),
+        base_color_texture: Some(backdrop.clone()),
         unlit: true,
         ..default()
     });
@@ -343,9 +390,13 @@ pub(super) fn setup_background(
         &back,
         Transform::from_xyz(0.0, BALLROOM_CENTER_Y, -1.0),
     );
-    commands
-        .entity(entity)
-        .insert(Name::new("Moonlit ballroom backdrop"));
+    commands.entity(entity).insert((
+        Name::new("Moonlit ballroom backdrop"),
+        MoonBackdrop {
+            texture: backdrop,
+            utc,
+        },
+    ));
 }
 
 #[derive(Component)]
@@ -665,6 +716,106 @@ mod tests {
             let actual = image(bytes);
             assert_eq!((actual.width(), actual.height()), (1024, 1536));
         }
+    }
+
+    #[test]
+    fn moon_updates_on_calendar_change_and_restores_original_phase() {
+        let start = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let other = chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+        let mut app = App::new();
+        app.insert_resource(StudioSigns {
+            date: start,
+            time: chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap(),
+            ..default()
+        })
+        .init_resource::<Assets<Image>>()
+        .add_systems(Update, update_moon);
+        let start_utc = app
+            .world()
+            .resource::<StudioSigns>()
+            .utc_datetime()
+            .unwrap();
+        let full = ballroom_for_moment(start_utc);
+        let initial_pixels = full.data.clone();
+        let handle = app.world_mut().resource_mut::<Assets<Image>>().add(full);
+        let entity = app
+            .world_mut()
+            .spawn(MoonBackdrop {
+                texture: handle.clone(),
+                utc: start_utc,
+            })
+            .id();
+        app.update();
+        app.world_mut().resource_mut::<StudioSigns>().date = other;
+        app.update();
+        let changed = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&handle)
+            .unwrap()
+            .data
+            .as_ref()
+            .unwrap();
+        let original = initial_pixels.as_ref().unwrap();
+        assert_ne!(changed, original);
+        // Pixel changes are strictly local to the moon and its halo.
+        for (i, (a, b)) in changed
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(original.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            if a != b {
+                let x = i % 1024;
+                let y = i / 1024;
+                assert!((436..=589).contains(&x) && (201..=353).contains(&y));
+                assert_eq!(a[3], b[3]);
+            }
+        }
+        let changed_pixels = changed.clone();
+        app.world_mut().resource_mut::<StudioSigns>().subtitle = "An unrelated edit".into();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&handle)
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap(),
+            &changed_pixels
+        );
+        // Change just the time, keeping the date fixed.
+        app.world_mut().resource_mut::<StudioSigns>().time =
+            chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap();
+        app.update();
+        assert_ne!(
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&handle)
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap(),
+            &changed_pixels
+        );
+        app.world_mut().resource_mut::<StudioSigns>().time =
+            chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap();
+        app.world_mut().resource_mut::<StudioSigns>().date = start;
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Image>>()
+                .get(&handle)
+                .unwrap()
+                .data,
+            initial_pixels
+        );
+        assert_eq!(
+            app.world().get::<MoonBackdrop>(entity).unwrap().utc,
+            start_utc
+        );
     }
 
     #[test]

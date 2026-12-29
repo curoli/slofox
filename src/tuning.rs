@@ -1,5 +1,5 @@
 //! Explicit local persistence of non-private tuning parameters. Application
-//! titles, selected devices, studio subtitle/date and command-only flags are
+//! titles, selected devices, studio subtitle/date/time and command-only flags are
 //! never written. Invalid profiles are rejected atomically.
 use clap::{ArgMatches, Parser, parser::ValueSource};
 use serde_json::{Value, json};
@@ -159,6 +159,8 @@ mod tests {
             "private microphone",
             "--calendar-date",
             "2026-10-17",
+            "--calendar-time",
+            "11:23",
         ]);
         let p = profile(&o, false, true);
         let text = p.to_string();
@@ -167,6 +169,8 @@ mod tests {
             "private",
             "2026-10-17",
             "calendar_date",
+            "calendar_time",
+            "11:23",
             "route_browser_tab",
         ] {
             assert!(!text.contains(value));
