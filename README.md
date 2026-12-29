@@ -465,7 +465,7 @@ restart the app. Capture failures appear in diagnostics and the terminal.
 
 ## Classic and vertical Shorts studio
 
-![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-director-resize.png)
+![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-ballroom.png)
 
 Both aspect ratios use the same executable. Start **Classic** without
 additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
@@ -481,7 +481,9 @@ in menus. Size changes are session-local and do not alter OBS settings.
 Desktop launchers can provide one entry per mode. Stop recording before
 changing aspect ratio and use the matching OBS canvas. The two modes share the
 same speech, gaze, blink and lip animations; Shorts has new static standing
-body art with separate inward arms ready for future gesture effects.
+body art with separate inward arms ready for future gesture effects. The Shorts
+background is a shared, embedded moonlit ballroom illustration (original AI-generated PNG) with a tall arched window
+and parquet floor, unchanged between Talk, single-speaker views and Demo.
 
 - Talk starts in the full-length two-host view. After around 0.65 seconds
   of sole-speaker activity, it cuts to that speaker's close-up. While the
@@ -503,9 +505,9 @@ body art with separate inward arms ready for future gesture effects.
 - The window preview is not a new OBS profile; configure a separate 9:16
   OBS canvas if recording Shorts. No OBS settings are changed automatically.
 
-![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-director-resize.png)
-![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-director-resize.png)
-![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-director-resize.png)
+![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-ballroom.png)
+![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-ballroom.png)
+![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-ballroom.png)
 
 For deterministic visual inspection without any microphone or playback capture:
 

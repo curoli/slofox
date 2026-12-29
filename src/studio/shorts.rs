@@ -1,6 +1,6 @@
 //! Dedicated vertical studio. Its camera director consumes the same raw
 //! speech activity as the Classic mouth animation, but never changes audio.
-use super::{Geometry, Host, StudioCamera, object};
+use super::{Host, StudioCamera, object};
 use bevy::{
     camera::{ScalingMode, Viewport, visibility::RenderLayers},
     prelude::*,
@@ -237,11 +237,15 @@ pub(super) fn spawn_body(
     entity
 }
 
-// Deep blue-green studio panels, warm geometric accents, and subtle
-// vignette. The backdrop is deliberately independent of the two avatars.
+// Full 2:3 ballroom plate, independent of both articulated avatars. It
+// covers the widest allowed 9:16 two-host shot, including its floor,
+// and the separately cropped single-speaker and Demo portrait shots.
+const BALLROOM_HEIGHT: f32 = 4.2;
+const BALLROOM_WIDTH: f32 = BALLROOM_HEIGHT * (2.0 / 3.0);
+const BALLROOM_CENTER_Y: f32 = HEIGHTS[1] * 0.5;
+
 pub(super) fn setup_background(
     commands: &mut Commands,
-    geometry: &Geometry,
     meshes: &mut Assets<Mesh>,
     images: &mut Assets<Image>,
     materials: &mut Assets<StandardMaterial>,
@@ -256,7 +260,7 @@ pub(super) fn setup_background(
             let ny = (y as f32 / (sh - 1) as f32) * 2.0 - 1.0;
             let d = nx * nx + ny * ny;
             let alpha = ((1.0 - d).max(0.0).powi(2) * 135.0) as u8;
-            shadow.extend([5, 12, 19, alpha]);
+            shadow.extend([18, 12, 10, alpha]);
         }
     }
     let shadow_image = Image::new(
@@ -288,81 +292,24 @@ pub(super) fn setup_background(
         );
         commands.entity(shadow).insert(ShortShadow(index));
     }
-    let width = 512u32;
-    let height = 768u32;
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for y in 0..height {
-        for x in 0..width {
-            let nx = x as f32 / (width - 1) as f32 * 2.0 - 1.0;
-            let ny = y as f32 / (height - 1) as f32;
-            let glow = (-(nx * nx * 2.7 + (ny - 0.44).powi(2) * 7.0)).exp();
-            let floor = ((ny - 0.85) * 18.0).clamp(0.0, 1.0);
-            let r = 17.0 + glow * 20.0 + floor * 7.0;
-            let g = 35.0 + glow * 42.0 - floor * 9.0;
-            let b = 49.0 + glow * 40.0 - floor * 13.0;
-            rgba.extend([r as u8, g as u8, b as u8, 255]);
-        }
-    }
-    let backdrop = Image::new(
-        bevy::render::render_resource::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        bevy::render::render_resource::TextureDimension::D2,
-        rgba,
-        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        bevy::asset::RenderAssetUsages::default(),
-    );
+    let backdrop = images.add(image(include_bytes!(
+        "../../assets/studio/shorts-ballroom-moonlight.png"
+    )));
     let back = materials.add(StandardMaterial {
-        base_color_texture: Some(images.add(backdrop)),
+        base_color_texture: Some(backdrop),
         unlit: true,
         ..default()
     });
-    object(
+    let entity = object(
         commands,
         None,
-        &meshes.add(Rectangle::new(4.0, 4.4)),
+        &meshes.add(Rectangle::new(BALLROOM_WIDTH, BALLROOM_HEIGHT)),
         &back,
-        Transform::from_xyz(0.0, 1.65, -1.0),
+        Transform::from_xyz(0.0, BALLROOM_CENTER_Y, -1.0),
     );
-    let brass = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(198, 154, 92),
-        unlit: true,
-        ..default()
-    });
-    let dim = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(61, 91, 100),
-        unlit: true,
-        ..default()
-    });
-    for side in [-1.0, 1.0] {
-        for (i, offset) in [0.78, 0.86, 1.07, 1.13, 1.28].into_iter().enumerate() {
-            let material = if i == 1 || i == 3 { &brass } else { &dim };
-            object(
-                commands,
-                None,
-                &geometry.cube,
-                material,
-                Transform::from_xyz(side * offset, 1.70, -0.97)
-                    .with_scale(Vec3::new(0.009, 3.8, 0.008)),
-            );
-        }
-        object(
-            commands,
-            None,
-            &geometry.cube,
-            &dim,
-            Transform::from_xyz(side * 0.99, 0.18, -0.96).with_scale(Vec3::new(0.62, 0.015, 0.01)),
-        );
-        object(
-            commands,
-            None,
-            &geometry.cube,
-            &brass,
-            Transform::from_xyz(side * 0.99, 3.13, -0.96).with_scale(Vec3::new(0.62, 0.009, 0.01)),
-        );
-    }
+    commands
+        .entity(entity)
+        .insert(Name::new("Moonlit ballroom backdrop"));
 }
 
 #[derive(Component)]
@@ -629,6 +576,29 @@ mod tests {
             d.step(raw, 0.01);
         }
     }
+    #[test]
+    fn ballroom_covers_every_supported_shorts_camera_crop() {
+        let aspect = 9.0 / 16.0;
+        let width = 2.0 * (HALF_WIDTHS[0] + HALF_WIDTHS[1]) + 0.30 + 0.12;
+        let height = (width / aspect).max(HEIGHTS[1] + 0.20);
+        assert!(BALLROOM_WIDTH >= width);
+        assert!(BALLROOM_HEIGHT >= height);
+        assert_eq!(BALLROOM_CENTER_Y, HEIGHTS[1] * 0.5);
+        for gap in [0.0, 0.06, 0.30] {
+            for i in 0..2 {
+                let x = host_x(i, gap) - if i == 0 { 0.045 } else { 0.015 };
+                let y = HEIGHTS[i] - 0.56;
+                let half_height = 1.22 * 0.5;
+                assert!(x.abs() + half_height * aspect <= BALLROOM_WIDTH * 0.5);
+                assert!((y - BALLROOM_CENTER_Y).abs() + half_height <= BALLROOM_HEIGHT * 0.5);
+            }
+        }
+        let plate = image(include_bytes!(
+            "../../assets/studio/shorts-ballroom-moonlight.png"
+        ));
+        assert_eq!(plate.width() * 3, plate.height() * 2);
+    }
+
     #[test]
     fn camera_composition_shares_msaa_and_clears_exactly_once_per_layout() {
         use bevy::ecs::world::CommandQueue;

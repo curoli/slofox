@@ -930,13 +930,7 @@ pub fn setup(
     });
 
     if shorts_mode {
-        shorts::setup_background(
-            &mut commands,
-            &geometry,
-            &mut meshes,
-            &mut images,
-            &mut materials,
-        );
+        shorts::setup_background(&mut commands, &mut meshes, &mut images, &mut materials);
     } else {
         object(
             &mut commands,
