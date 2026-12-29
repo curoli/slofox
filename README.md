@@ -465,7 +465,7 @@ restart the app. Capture failures appear in diagnostics and the terminal.
 
 ## Classic and vertical Shorts studio
 
-![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-display-fix.png)
+![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-director-resize.png)
 
 Both aspect ratios use the same executable. Start **Classic** without
 additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
@@ -503,9 +503,9 @@ body art with separate inward arms ready for future gesture effects.
 - The window preview is not a new OBS profile; configure a separate 9:16
   OBS canvas if recording Shorts. No OBS settings are changed automatically.
 
-![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-display-fix.png)
-![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-display-fix.png)
-![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-display-fix.png)
+![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-director-resize.png)
+![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-director-resize.png)
+![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-director-resize.png)
 
 For deterministic visual inspection without any microphone or playback capture:
 
