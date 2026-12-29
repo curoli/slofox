@@ -477,11 +477,15 @@ changing aspect ratio and use the matching OBS canvas. The two modes share the
 same speech, gaze, blink and lip animations; Shorts has new static standing
 body art with separate inward arms ready for future gesture effects.
 
-- Talk starts in the full-length two-host view. After approximately 3.2 seconds
-  of uninterrupted single-speaker activity, it alternates between that
-  speaker's close-up and the full-length view every 3.2 seconds. Speech
-  onset/release are debounced independently of jaw animation to avoid cuts
-  during short word gaps. Overlap or silence returns to the full-length view.
+- Talk starts in the full-length two-host view. After around 0.65 seconds
+  of sole-speaker activity, it cuts to that speaker's close-up. While the
+  same person continues, it alternates between approximately five seconds
+  of close-up and 1.8 seconds of full-length view. Pauses shorter than 1.4
+  seconds hold the current view and suspend the cut timer, so brief word
+  gaps do not end a close-up or start one in silence. Longer silence, a
+  change of speaker or overlapping speech immediately returns to the
+  full-length view (a new speaker has their own onset timer). The input
+  activity is independent of the animated jaw position.
 - **F4 / D** (or **F2 → Studio layout**) switches to Demo. The top half is
   reserved for the local demo PNG, fitted without stretching; each bottom
   quarter is a separate, fixed portrait view of one host. The automatic
