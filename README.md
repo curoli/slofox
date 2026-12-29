@@ -465,23 +465,33 @@ restart the app. Capture failures appear in diagnostics and the terminal.
 
 ## Classic and vertical Shorts studio
 
-![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-display-fix.png)
+![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-director-resize.png)
 
 Both aspect ratios use the same executable. Start **Classic** without
 additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
 `--shorts` (720 × 1280, 9:16). Use `--shorts-width 540` for a laptop-sized
 540 × 960 window. Close and restart Slofox to change aspect ratio; F4 / D
 switches Talk and Demo within the current aspect ratio, not Classic/Shorts.
+Use **F6 / +** to enlarge the window or **F5 / -** to reduce it while keeping
+the exact aspect ratio (normally 45 × 80 pixel steps in Shorts, 80 × 45 in
+Classic). The sizes are bounded by the current monitor when reported, with
+room reserved for decorations; Classic also retains ordinary free resizing.
+The function keys work with menus open; + and - are available for text edits
+in menus. Size changes are session-local and do not alter OBS settings.
 Desktop launchers can provide one entry per mode. Stop recording before
 changing aspect ratio and use the matching OBS canvas. The two modes share the
 same speech, gaze, blink and lip animations; Shorts has new static standing
 body art with separate inward arms ready for future gesture effects.
 
-- Talk starts in the full-length two-host view. After approximately 3.2 seconds
-  of uninterrupted single-speaker activity, it alternates between that
-  speaker's close-up and the full-length view every 3.2 seconds. Speech
-  onset/release are debounced independently of jaw animation to avoid cuts
-  during short word gaps. Overlap or silence returns to the full-length view.
+- Talk starts in the full-length two-host view. After around 0.65 seconds
+  of sole-speaker activity, it cuts to that speaker's close-up. While the
+  same person continues, it alternates between approximately five seconds
+  of close-up and 1.8 seconds of full-length view. Pauses shorter than 1.4
+  seconds hold the current view and suspend the cut timer, so brief word
+  gaps do not end a close-up or start one in silence. Longer silence, a
+  change of speaker or overlapping speech immediately returns to the
+  full-length view (a new speaker has their own onset timer). The input
+  activity is independent of the animated jaw position.
 - **F4 / D** (or **F2 → Studio layout**) switches to Demo. The top half is
   reserved for the local demo PNG, fitted without stretching; each bottom
   quarter is a separate, fixed portrait view of one host. The automatic
@@ -493,9 +503,9 @@ body art with separate inward arms ready for future gesture effects.
 - The window preview is not a new OBS profile; configure a separate 9:16
   OBS canvas if recording Shorts. No OBS settings are changed automatically.
 
-![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-display-fix.png)
-![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-display-fix.png)
-![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-display-fix.png)
+![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-director-resize.png)
+![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-director-resize.png)
+![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-director-resize.png)
 
 For deterministic visual inspection without any microphone or playback capture:
 
@@ -546,6 +556,8 @@ longer select a different camera. Demo uses the bundled layered artwork.
 | F2 | Open/close the settings menu |
 | F3 | Open/close recording setup |
 | F4 / D | Switch Talk/Demo studio layout (F4 works over menus) |
+| F5 / - | Make the studio window smaller without changing its aspect ratio |
+| F6 / + | Make the studio window larger without changing its aspect ratio |
 | H | Show/hide the diagnostic overlay |
 | Esc | Cancel the active menu edit, close settings, or quit when settings are closed |
 

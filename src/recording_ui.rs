@@ -317,6 +317,7 @@ fn button(action: Action, value: &str, row: &mut ChildSpawnerCommands, shorts: b
 pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
     let shorts = session.options.shorts;
     let narrow = shorts && session.options.shorts_width <= 420;
+    use crate::window_size::PortraitHeight;
     let fs = |classic: f32| {
         if shorts {
             (classic - 1.0).max(12.0)
@@ -355,7 +356,7 @@ pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
             BackgroundColor(Color::srgb_u8(30,45,59)),
         )).with_children(|panel| {
             panel.spawn((label("RECORDING SETUP",fs(25.0)),wrap(),Node {height:px(35),flex_shrink:0.0,..default()}));
-            panel.spawn((label("Start voice output in ChatGPT (Firefox or the desktop app), then refresh and select its exact active stream.",fs(14.0)),wrap(),Node{min_height:px(if narrow {64} else {40}),flex_shrink:0.0,..default()}));
+            panel.spawn((label("Start voice output in ChatGPT (Firefox or the desktop app), then refresh and select its exact active stream.",fs(14.0)),wrap(),PortraitHeight::min_height(40.0,64.0),Node{min_height:px(if narrow {64} else {40}),flex_shrink:0.0,..default()}));
             panel.spawn(row()).with_children(|r|button(Action::Refresh,"Refresh sources",r,shorts));
             panel.spawn((label("Jati / ChatGPT playback",fs(17.0)),wrap(),Node{height:px(24),flex_shrink:0.0,..default()}));
             panel.spawn((PlaybackLabel,label("Not selected",fs(16.0)),wrap(),Node{min_height:px(28),flex_shrink:0.0,..default()}));
@@ -363,12 +364,12 @@ pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
             panel.spawn((label("Oli / microphone",fs(17.0)),wrap(),Node{height:px(24),flex_shrink:0.0,..default()}));
             panel.spawn((MicLabel,label("Not selected",fs(16.0)),wrap(),Node{min_height:px(28),flex_shrink:0.0,..default()}));
             panel.spawn(row()).with_children(|r|button(Action::NextMic,"Choose next microphone",r,shorts));
-            panel.spawn((Summary,label("Not prepared",fs(16.0)),wrap(),Node{min_height:px(if narrow {48} else {34}),flex_shrink:0.0,..default()}));
-            panel.spawn((Meters,label("",fs(15.0)),wrap(),Node{height:px(if narrow {72} else {48}),flex_shrink:0.0,..default()}));
+            panel.spawn((Summary,label("Not prepared",fs(16.0)),wrap(),PortraitHeight::min_height(34.0,48.0),Node{min_height:px(if narrow {48} else {34}),flex_shrink:0.0,..default()}));
+            panel.spawn((Meters,label("",fs(15.0)),wrap(),PortraitHeight::height(48.0,72.0),Node{height:px(if narrow {72} else {48}),flex_shrink:0.0,..default()}));
             panel.spawn(Node { height: if shorts { Val::Auto } else { px(40) }, ..row() }).with_children(|r|{
                 button(Action::Prepare,"Prepare recording",r,shorts);button(Action::Stop,"Stop / Cancel",r,shorts);button(Action::Close,"Close (F3)",r,shorts);
             });
-            panel.spawn((label("Prepare starts local meters and routing only. Once both channels are live, close this panel, hide diagnostics (H), and start/stop recording yourself in OBS. Match the microphone selected here in OBS.",fs(13.0)),wrap(),Node{min_height:px(if narrow {84} else {48}),flex_shrink:0.0,..default()}));
+            panel.spawn((label("Prepare starts local meters and routing only. Once both channels are live, close this panel, hide diagnostics (H), and start/stop recording yourself in OBS. Match the microphone selected here in OBS.",fs(13.0)),wrap(),PortraitHeight::min_height(48.0,84.0),Node{min_height:px(if narrow {84} else {48}),flex_shrink:0.0,..default()}));
         });
     });
 }

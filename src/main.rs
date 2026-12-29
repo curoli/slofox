@@ -2,6 +2,7 @@ mod recording_ui;
 mod settings;
 mod studio;
 mod tuning;
+mod window_size;
 
 use std::{
     process::ExitCode,
@@ -299,6 +300,8 @@ fn main() -> ExitCode {
             (
                 (
                     controls,
+                    window_size::controls,
+                    window_size::responsive_menu_heights,
                     settings::interact,
                     settings::scroll_menu,
                     recording_ui::interact,
@@ -728,7 +731,7 @@ fn overlay(
             // Diagnostics is a compact, naturally wrapping panel on narrow
             // portrait windows, not the wide Classic status line.
             text.0 = format!(
-                "SLOFOX / {}  {fps:.0} fps\nJati RMS {:.3}  mouth {:3.0}%\n{}\nOli RMS {:.3}  mouth {:3.0}%\n{}\nF2 settings  F3 recording\nF4/D Talk/Demo  H panel  Esc quit",
+                "SLOFOX / {}  {fps:.0} fps\nJati RMS {:.3}  mouth {:3.0}%\n{}\nOli RMS {:.3}  mouth {:3.0}%\n{}\nF2 settings  F3 recording\nF4/D Talk/Demo  H panel  Esc quit\nF5/- smaller  F6/+ larger",
                 session.layout_label(),
                 session.levels[0],
                 session.poses[0].jaw_open * 100.0,
@@ -743,7 +746,8 @@ fn overlay(
             "SLOFOX  /  {}                         {fps:.0} fps\n\
              1  ChatGPT    RMS {:.3}    mouth {:3.0}%    {}\n\
              2  Microphone RMS {:.3}    mouth {:3.0}%    {}\n\
-             F2  settings    F3  recording    F4 / D  Talk/Demo    H  hide panel    Esc  quit",
+             F2  settings    F3  recording    F4 / D  Talk/Demo    H  hide panel    Esc  quit\n\
+             F5 / - smaller    F6 / + larger",
             session.layout_label(),
             session.levels[0],
             session.poses[0].jaw_open * 100.0,

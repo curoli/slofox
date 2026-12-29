@@ -9,28 +9,31 @@ use bevy::{
 };
 use slofox::config::{ShortsView, StudioLayout};
 
-const CUT_PERIOD: f32 = 3.2;
-const ATTACK: f32 = 0.18;
-const RELEASE: f32 = 0.45;
+// Enter a close-up promptly, then favour the active speaker over the
+// occasional wider establishing shot. Count speaking time, not jaw motion.
+const FIRST_WIDE: f32 = 0.65;
+const REPEAT_WIDE: f32 = 1.8;
+const CLOSEUP: f32 = 5.0;
+const SILENCE_GRACE: f32 = 1.4;
 const HEIGHTS: [f32; 2] = [2.78, 2.92];
 // Extents of the standing silhouettes, relative to their canvas centre.
 const HALF_WIDTHS: [f32; 2] = [0.44, 0.49];
 
 #[derive(Debug)]
 pub(crate) struct Director {
-    speaking: [bool; 2],
-    age: [f32; 2],
-    single: Option<usize>,
+    speaker: Option<usize>,
     elapsed: f32,
+    silence: f32,
+    had_closeup: bool,
     pub view: ShortsView,
 }
 impl Default for Director {
     fn default() -> Self {
         Self {
-            speaking: [false; 2],
-            age: [0.0; 2],
-            single: None,
+            speaker: None,
             elapsed: 0.0,
+            silence: 0.0,
+            had_closeup: false,
             view: ShortsView::Wide,
         }
     }
@@ -38,45 +41,53 @@ impl Default for Director {
 impl Director {
     fn step(&mut self, raw: [bool; 2], dt: f32) {
         let dt = dt.max(0.0);
-        for (i, active) in raw.into_iter().enumerate() {
-            if active == self.speaking[i] {
-                self.age[i] = 0.0;
-            } else {
-                self.age[i] += dt;
-                if self.age[i] >= if active { ATTACK } else { RELEASE } {
-                    self.speaking[i] = active;
-                    self.age[i] = 0.0;
+        let speaker = match raw {
+            [true, false] => 0,
+            [false, true] => 1,
+            [true, true] => {
+                // Both speak: leave either portrait immediately.
+                *self = Self::default();
+                return;
+            }
+            [false, false] => {
+                // Hold the current view through natural word gaps. Never
+                // start a new close-up or advance a periodic cut in silence.
+                self.silence += dt;
+                if self.silence >= SILENCE_GRACE {
+                    *self = Self::default();
                 }
+                return;
             }
-        }
-        let single = match self.speaking {
-            [true, false] => Some(0),
-            [false, true] => Some(1),
-            _ => None,
         };
-        if single != self.single {
-            self.single = single;
+        if self.speaker != Some(speaker) {
+            // A different speaker must never inherit the old close-up or
+            // its timing, even if the previous speaker's pause was brief.
+            *self = Self::default();
+            self.speaker = Some(speaker);
+        }
+        self.silence = 0.0;
+        self.elapsed += dt;
+
+        let duration = if self.view != ShortsView::Wide {
+            CLOSEUP
+        } else if self.had_closeup {
+            REPEAT_WIDE
+        } else {
+            FIRST_WIDE
+        };
+        if self.elapsed >= duration {
+            self.view = if self.view == ShortsView::Wide {
+                self.had_closeup = true;
+                if speaker == 0 {
+                    ShortsView::Jati
+                } else {
+                    ShortsView::Oli
+                }
+            } else {
+                ShortsView::Wide
+            };
             self.elapsed = 0.0;
-        } else if single.is_some() {
-            self.elapsed = (self.elapsed + dt).rem_euclid(2.0 * CUT_PERIOD);
         }
-        let next = if self.elapsed >= CUT_PERIOD {
-            match single {
-                Some(0) => ShortsView::Jati,
-                Some(1) => ShortsView::Oli,
-                _ => ShortsView::Wide,
-            }
-        } else {
-            ShortsView::Wide
-        };
-        // If a cut is due just after speech stopped, don't start a flash
-        // of a close-up during the release debounce. A close-up already
-        // on screen is still held through short syllable/word gaps.
-        self.view = if self.view == ShortsView::Wide && single.is_some_and(|i| !raw[i]) {
-            ShortsView::Wide
-        } else {
-            next
-        };
     }
 }
 
@@ -653,35 +664,99 @@ mod tests {
     }
 
     #[test]
-    fn no_new_closeup_during_release_debounce() {
-        let mut d = Director::default();
-        run(&mut d, [false, true], 3.2);
-        assert_eq!(d.view, ShortsView::Wide);
-        run(&mut d, [false, false], 0.30);
-        assert_eq!(d.view, ShortsView::Wide);
-        run(&mut d, [false, true], 0.10);
-        assert_eq!(d.view, ShortsView::Oli);
-        run(&mut d, [false, false], 0.20);
-        assert_eq!(d.view, ShortsView::Oli);
-        run(&mut d, [false, false], 0.30);
-        assert_eq!(d.view, ShortsView::Wide);
-    }
-    #[test]
-    fn wide_when_no_single_speaker_and_alternates_only_in_solo() {
+    fn enters_portraits_quickly_and_favours_them_over_wide_views() {
         let mut d = Director::default();
         run(&mut d, [false, false], 1.0);
         assert_eq!(d.view, ShortsView::Wide);
-        run(&mut d, [true, false], 3.7);
-        assert_eq!(d.view, ShortsView::Jati);
-        run(&mut d, [false, false], 0.2); // short word gap: no cut
-        assert_eq!(d.view, ShortsView::Jati);
-        run(&mut d, [true, true], 0.3);
+        run(&mut d, [true, false], 0.5);
         assert_eq!(d.view, ShortsView::Wide);
-        run(&mut d, [false, true], 4.0);
+        run(&mut d, [true, false], 0.25);
+        assert_eq!(d.view, ShortsView::Jati);
+        run(&mut d, [true, false], 4.5);
+        assert_eq!(d.view, ShortsView::Jati);
+        run(&mut d, [true, false], 0.6);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, false], 1.4);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, false], 0.5);
+        assert_eq!(d.view, ShortsView::Jati);
+    }
+
+    #[test]
+    fn pauses_preserve_current_view_and_speaking_time() {
+        let mut d = Director::default();
+        run(&mut d, [false, true], 0.55);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, false], 1.1);
+        assert_eq!(d.view, ShortsView::Wide); // no new portrait in silence
+        run(&mut d, [false, true], 0.2);
         assert_eq!(d.view, ShortsView::Oli);
-        run(&mut d, [false, true], 3.0);
-        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, true], 4.7);
+        assert_eq!(d.view, ShortsView::Oli);
+        run(&mut d, [false, false], 1.2);
+        assert_eq!(d.view, ShortsView::Oli); // even near a scheduled cut
+        run(&mut d, [false, true], 0.05);
+        assert_eq!(d.view, ShortsView::Oli); // pause did not advance cut
+        run(&mut d, [false, false], 1.0);
+        assert_eq!(d.view, ShortsView::Oli);
         run(&mut d, [false, false], 0.5);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, true], 0.5);
+        assert_eq!(d.view, ShortsView::Wide); // long silence reset onset
+        run(&mut d, [false, true], 0.25);
+        assert_eq!(d.view, ShortsView::Oli);
+    }
+
+    #[test]
+    fn new_speaker_and_overlap_cancel_portraits_on_the_first_frame() {
+        let mut d = Director::default();
+        run(&mut d, [true, false], 1.0);
+        assert_eq!(d.view, ShortsView::Jati);
+        run(&mut d, [false, false], 0.2);
+        assert_eq!(d.view, ShortsView::Jati);
+        d.step([false, true], 0.01);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, true], 0.5);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, true], 0.25);
+        assert_eq!(d.view, ShortsView::Oli);
+        d.step([true, true], 0.01);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, true], 5.0);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, false], 0.5);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, false], 0.25);
+        assert_eq!(d.view, ShortsView::Jati);
+    }
+
+    #[test]
+    fn brief_interjection_cancels_closeup_without_flashing_other_portrait() {
+        let mut d = Director::default();
+        run(&mut d, [true, false], 1.0);
+        assert_eq!(d.view, ShortsView::Jati);
+        d.step([false, true], 0.01);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, true], 0.09);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, false], 0.5);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, false], 0.25);
+        assert_eq!(d.view, ShortsView::Jati);
+    }
+
+    #[test]
+    fn rapid_turns_never_cut_to_the_wrong_host() {
+        let mut d = Director::default();
+        for _ in 0..10 {
+            run(&mut d, [true, false], 0.5);
+            assert_eq!(d.view, ShortsView::Wide);
+            run(&mut d, [false, true], 0.5);
+            assert_eq!(d.view, ShortsView::Wide);
+        }
+        run(&mut d, [false, true], 0.3);
+        assert_eq!(d.view, ShortsView::Oli);
+        d.step([true, false], 0.01);
         assert_eq!(d.view, ShortsView::Wide);
     }
 }
