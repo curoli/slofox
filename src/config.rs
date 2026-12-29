@@ -49,6 +49,12 @@ pub struct Options {
     pub shorts_width: u32,
     #[arg(long, default_value_t = 0.06, value_parser = shorts_gap, help = "Shorts gap between the standing host silhouettes")]
     pub shorts_gap: f32,
+    #[arg(
+        long,
+        requires = "shorts",
+        help = "Start Shorts with the lavender tonic arm effect enabled"
+    )]
+    pub shorts_drinks: bool,
     #[arg(long, requires_all = ["demo", "shorts"], value_enum, help = "Freeze a Shorts Talk view for synthetic visual QA")]
     pub shorts_view: Option<ShortsView>,
     #[arg(long, help = "Animate synthetic conversation without recording audio")]

@@ -849,6 +849,39 @@ mod tests {
     }
 
     #[test]
+    fn tonic_shortcuts_are_shorts_only_and_respect_text_entry() {
+        let mut session = demo_session();
+        session.options = Options::parse_from(["slofox", "--shorts", "--demo"]);
+        let mut app = App::new();
+        app.insert_resource(session)
+            .init_resource::<Menu>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, crate::controls);
+        for (key, menu_open, shorts, expected) in [
+            (KeyCode::KeyT, false, true, true),
+            (KeyCode::KeyT, true, true, true),
+            (KeyCode::F7, true, true, false),
+            (KeyCode::F7, false, false, false),
+            (KeyCode::KeyT, false, false, false),
+            (KeyCode::F7, false, true, true),
+            (KeyCode::F7, false, true, false),
+        ] {
+            app.world_mut().resource_mut::<Menu>().open = menu_open;
+            app.world_mut().resource_mut::<Session>().options.shorts = shorts;
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(key);
+            app.update();
+            assert_eq!(
+                app.world().resource::<Session>().options.shorts_drinks,
+                expected
+            );
+        }
+        assert!(Options::try_parse_from(["slofox", "--shorts-drinks"]).is_err());
+        assert!(Options::parse_from(["slofox", "--shorts", "--shorts-drinks"]).shorts_drinks);
+    }
+
+    #[test]
     fn cartoon_mode_requires_both_models_ready() {
         let mut session = demo_session();
         Field::Cartoon.toggle(&mut session);

@@ -503,12 +503,31 @@ between Talk, single-speaker views and Demo.
   session-local. **F3** opens the same recording setup as Classic, with
   a scrollable portrait layout. Close the menu before using **H** to show
   or hide diagnostics. **F4** can switch Talk/Demo even while a menu is open.
+- **T / F7** toggles the lavender tonic effect for both standing hosts.
+  Only the inward arm material on each existing host is swapped; the alternate
+  arm holds a stemmed glass with lavender tonic, lemon, ice, a straw and
+  rosemary. The hosts raise their drinks side by side as if about to toast.
+  This pose is calibrated for the default Shorts gap (0.06); at smaller
+  gaps the glasses can overlap and at larger gaps they move apart.
+  The full glasses are visible in the wide Talk view; the unchanged portrait
+  framing crops the outward-reaching arm and glass. The effect persists
+  through Talk, portraits and Demo and resets
+  when the app is restarted (unless launched with `--shorts-drinks`). F7 also
+  works with a menu open; T is reserved for text input inside menus.
 - The window preview is not a new OBS profile; configure a separate 9:16
   OBS canvas if recording Shorts. No OBS settings are changed automatically.
 
 ![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-ballroom.png)
 ![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-ballroom.png)
 ![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-ballroom.png)
+
+The optional tonic pose in the actual Shorts window:
+
+![Shorts Talk with lavender tonics](docs/shorts-talk-preview-2026-12-29-tonic.png)
+
+![Jati portrait crop with tonic pose](docs/shorts-jati-portrait-preview-2026-12-29-tonic.png)
+![Oli portrait crop with tonic pose](docs/shorts-oli-portrait-preview-2026-12-29-tonic.png)
+![Shorts Demo with tonic pose and unchanged portrait crops](docs/shorts-demo-preview-2026-12-29-tonic.png)
 
 For deterministic visual inspection without any microphone or playback capture:
 

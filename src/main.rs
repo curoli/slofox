@@ -326,6 +326,7 @@ fn main() -> ExitCode {
                     studio::art::update,
                     studio::demo_set::update,
                     studio::demo_set::update_screen,
+                    studio::shorts::update_drinks,
                     studio::shorts::update,
                     studio::shorts::update_screen,
                     overlay,
@@ -409,8 +410,17 @@ fn controls(
     if keys.just_pressed(KeyCode::F4) {
         session.toggle_layout();
     }
+    if session.options.shorts && keys.just_pressed(KeyCode::F7) {
+        session.options.shorts_drinks = !session.options.shorts_drinks;
+        info!("Shorts lavender tonic: {}", session.options.shorts_drinks);
+    }
     if menu.open || menu.recording_open {
         return;
+    }
+    if session.options.shorts && keys.just_pressed(KeyCode::KeyT) && !keys.just_pressed(KeyCode::F7)
+    {
+        session.options.shorts_drinks = !session.options.shorts_drinks;
+        info!("Shorts lavender tonic: {}", session.options.shorts_drinks);
     }
     if keys.just_pressed(KeyCode::Escape) {
         exit.write(AppExit::Success);
@@ -731,14 +741,19 @@ fn overlay(
             // Diagnostics is a compact, naturally wrapping panel on narrow
             // portrait windows, not the wide Classic status line.
             text.0 = format!(
-                "SLOFOX / {}  {fps:.0} fps\nJati RMS {:.3}  mouth {:3.0}%\n{}\nOli RMS {:.3}  mouth {:3.0}%\n{}\nF2 settings  F3 recording\nF4/D Talk/Demo  H panel  Esc quit\nF5/- smaller  F6/+ larger",
+                "SLOFOX / {}  {fps:.0} fps\nJati RMS {:.3}  mouth {:3.0}%\n{}\nOli RMS {:.3}  mouth {:3.0}%\n{}\nF2 settings  F3 recording\nF4/D Talk/Demo  H panel  Esc quit\nF5/- smaller  F6/+ larger\nF7/T tonic: {}",
                 session.layout_label(),
                 session.levels[0],
                 session.poses[0].jaw_open * 100.0,
                 session.statuses[0],
                 session.levels[1],
                 session.poses[1].jaw_open * 100.0,
-                session.statuses[1]
+                session.statuses[1],
+                if session.options.shorts_drinks {
+                    "On"
+                } else {
+                    "Off"
+                },
             );
             continue;
         }

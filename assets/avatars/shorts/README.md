@@ -11,8 +11,8 @@ constructs the new fixed neck from true standing-neck colours, grades Jati's
 skin without altering contours, mirrors Oli's standing body only towards Jati,
 and traces independent inward-arm layers along their actual garment/skin and
 silhouette boundaries. The *original* standing PNGs are kept unchanged. The
-separate arm layers are currently static; future movement can be added without
-redrawing the remaining body. Both hosts have a separately registered fixed rear-hair layer, constrained
+separate arm layers can be replaced without redrawing the remaining body.
+The optional lavender-tonic pose changes only the inward arm material. Both hosts have a separately registered fixed rear-hair layer, constrained
 to the genuine standing silhouette. Each fixed neck extends behind the live
 head and owns the only neck skin. The original source neck remains intact
 in its visible lower portion. The anatomical trace scripts below separate the animated face/front hair
@@ -55,3 +55,30 @@ temporary directory unless `SLOFOX_LEGACY_HAIR_DIR` explicitly points to
 the previous artwork. `SLOFOX_TRACE_AUDIT_DIR` may select the local
 inspection directory. The right Jati key keeps its independently
 approved detailed Bézier trace.
+
+
+### Lavender-tonic arm pose (2026-12-29)
+
+The separate `*-standing-drink-arm-source.png` PNGs are the individually
+isolated arms from the approved toast drawing, generated with the built-in
+image tool using the existing Slofox scene as reference. No photograph of a
+person is included. Each 660×630 source cutout preserves the selected
+anatomical pose, including the thumb-and-finger stem grip, lemon, ice,
+straw and rosemary. The original resting arms are unchanged.
+
+The registration script uniformly scales and translates each whole new
+arm: no stretching of the forearm, hand or glass. Only the upper arm is
+contour-registered and smoothly blended into the original shoulder at the
+attachment. The generated full composition is not used as a runtime
+image. The separately registered `*-standing-drink-arm.png` outputs
+are 1024×1536 and contain only the inner arms and their glasses.
+The pose is calibrated to the default 0.06 host gap; very small gaps
+can overlap the glasses, and larger ones separate them.
+
+```sh
+python3 scripts/register-shorts-drink-arms.py
+```
+
+The two runtime arm materials are preloaded and switched on their existing
+entities without moving or redrawing any torso, head, outer arm, hair,
+background or camera. Toggling back reinstates the original arm texture.
