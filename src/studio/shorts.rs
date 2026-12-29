@@ -170,15 +170,17 @@ pub(super) fn spawn_body(
     meshes: &mut Assets<Mesh>,
     (images, materials): (&mut Assets<Image>, &mut Assets<StandardMaterial>),
 ) -> Entity {
-    let (body, arm) = if index == 0 {
+    let (body, arm, drink_arm) = if index == 0 {
         (
             include_bytes!("../../assets/avatars/shorts/jati-standing-body.png").as_slice(),
             include_bytes!("../../assets/avatars/shorts/jati-standing-arm.png").as_slice(),
+            include_bytes!("../../assets/avatars/shorts/jati-standing-drink-arm.png").as_slice(),
         )
     } else {
         (
             include_bytes!("../../assets/avatars/shorts/oli-standing-body.png").as_slice(),
             include_bytes!("../../assets/avatars/shorts/oli-standing-arm.png").as_slice(),
+            include_bytes!("../../assets/avatars/shorts/oli-standing-drink-arm.png").as_slice(),
         )
     };
     let material =
@@ -223,6 +225,7 @@ pub(super) fn spawn_body(
         Name::new("Standing torso, outer arm and legs"),
     ));
     let arm_material = material(images, materials, arm, -0.8);
+    let drink_material = material(images, materials, drink_arm, -0.8);
     let arm = object(
         commands,
         Some(parent),
@@ -233,8 +236,41 @@ pub(super) fn spawn_body(
     commands.entity(arm).insert((
         super::art::ArtLayer,
         Name::new("Independent inward arm (standing)"),
+        InnerArmPose {
+            rest: arm_material,
+            drink: drink_material,
+        },
     ));
     entity
+}
+
+/// Replace only the original arm layer's material. The host hierarchy,
+/// geometry, depth, camera layers and other materials remain identical.
+#[derive(Component)]
+pub(crate) struct InnerArmPose {
+    rest: Handle<StandardMaterial>,
+    drink: Handle<StandardMaterial>,
+}
+
+fn select_arm_pose(
+    enabled: bool,
+    arms: &mut Query<(&InnerArmPose, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    for (poses, mut material) in arms {
+        let target = if enabled { &poses.drink } else { &poses.rest };
+        if &material.0 != target {
+            material.0 = target.clone();
+        }
+    }
+}
+
+pub(crate) fn update_drinks(
+    session: Res<crate::Session>,
+    mut arms: Query<(&InnerArmPose, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    if session.options.shorts {
+        select_arm_pose(session.options.shorts_drinks, &mut arms);
+    }
 }
 
 // Full 2:3 ballroom plate, independent of both articulated avatars. It
@@ -576,6 +612,61 @@ mod tests {
             d.step(raw, 0.01);
         }
     }
+    #[test]
+    fn drink_effect_swaps_only_inner_arm_materials_and_restores_them() {
+        use bevy::ecs::system::SystemState;
+
+        let mut world = World::new();
+        let mut assets = Assets::<StandardMaterial>::default();
+        let mut pairs = Vec::new();
+        for index in 0..2 {
+            let rest = assets.add(StandardMaterial::default());
+            let drink = assets.add(StandardMaterial::default());
+            let transform = Transform::from_xyz(index as f32, 1.0, -0.019);
+            let entity = world
+                .spawn((
+                    InnerArmPose {
+                        rest: rest.clone(),
+                        drink: drink.clone(),
+                    },
+                    MeshMaterial3d(rest.clone()),
+                    transform,
+                ))
+                .id();
+            pairs.push((entity, rest, drink, transform));
+        }
+        let untouched = assets.add(StandardMaterial::default());
+        let body = world.spawn(MeshMaterial3d(untouched.clone())).id();
+        let mut state =
+            SystemState::<Query<(&InnerArmPose, &mut MeshMaterial3d<StandardMaterial>)>>::new(
+                &mut world,
+            );
+        for enabled in [true, false, true, false] {
+            select_arm_pose(enabled, &mut state.get_mut(&mut world).unwrap());
+            for (entity, rest, drink, transform) in &pairs {
+                let actual = world
+                    .get::<MeshMaterial3d<StandardMaterial>>(*entity)
+                    .unwrap();
+                assert_eq!(&actual.0, if enabled { drink } else { rest });
+                assert_eq!(world.get::<Transform>(*entity), Some(transform));
+            }
+            assert_eq!(
+                world
+                    .get::<MeshMaterial3d<StandardMaterial>>(body)
+                    .unwrap()
+                    .0,
+                untouched
+            );
+        }
+        for bytes in [
+            include_bytes!("../../assets/avatars/shorts/jati-standing-drink-arm.png").as_slice(),
+            include_bytes!("../../assets/avatars/shorts/oli-standing-drink-arm.png").as_slice(),
+        ] {
+            let actual = image(bytes);
+            assert_eq!((actual.width(), actual.height()), (1024, 1536));
+        }
+    }
+
     #[test]
     fn ballroom_covers_every_supported_shorts_camera_crop() {
         let aspect = 9.0 / 16.0;
