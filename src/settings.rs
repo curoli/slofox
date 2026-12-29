@@ -28,6 +28,7 @@ pub(crate) struct Menu {
 pub(crate) enum Field {
     Subtitle,
     Date,
+    Time,
     ChatGain,
     MicGain,
     Threshold,
@@ -50,9 +51,10 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 22] = [
         Self::Subtitle,
         Self::Date,
+        Self::Time,
         Self::StudioLayout,
         Self::ShortsGap,
         Self::DemoScreen,
@@ -86,7 +88,8 @@ impl Field {
     fn label(self) -> &'static str {
         match self {
             Self::Subtitle => "Studio subtitle",
-            Self::Date => "Calendar date (YYYY-MM-DD)",
+            Self::Date => "Studio date (YYYY-MM-DD)",
+            Self::Time => "Studio time (HH:MM local)",
             Self::ChatGain => "Jati / ChatGPT gain",
             Self::MicGain => "Oli / microphone gain",
             Self::Threshold => "Jati / base noise threshold (RMS)",
@@ -114,6 +117,7 @@ impl Field {
             Self::DemoScreen => "--demo-screen",
             Self::ShortsGap => "--shorts-gap",
             Self::Date => "--calendar-date",
+            Self::Time => "--calendar-time",
             Self::ChatGain => "--browser-gain",
             Self::MicGain => "--microphone-gain",
             Self::Threshold => "--threshold",
@@ -138,6 +142,10 @@ impl Field {
             Self::Date => options
                 .calendar_date
                 .map(|d| d.to_string())
+                .unwrap_or_default(),
+            Self::Time => options
+                .calendar_time
+                .map(|t| t.format("%H:%M").to_string())
                 .unwrap_or_default(),
             Self::ChatGain => options.browser_gain.to_string(),
             Self::MicGain => options.microphone_gain.to_string(),
@@ -178,8 +186,10 @@ impl Field {
     }
     fn parse(self, value: &str) -> Result<Options, String> {
         let flag = self.flag().ok_or("Not a text setting")?;
-        if matches!(self, Self::Date | Self::MicThreshold | Self::DemoScreen)
-            && value.trim().is_empty()
+        if matches!(
+            self,
+            Self::Date | Self::Time | Self::MicThreshold | Self::DemoScreen
+        ) && value.trim().is_empty()
         {
             return Ok(Options::parse_from(["slofox"]));
         }
@@ -212,10 +222,22 @@ impl Field {
                 signs.subtitle = options.subtitle.clone();
             }
             Self::Date => {
-                options.calendar_date = parsed.calendar_date;
-                signs.date = options
+                let mut candidate = signs.clone();
+                candidate.date = parsed
                     .calendar_date
-                    .unwrap_or_else(|| chrono::Local::now().date_naive());
+                    .unwrap_or_else(|| StudioSigns::default().date);
+                candidate.utc_datetime()?;
+                options.calendar_date = parsed.calendar_date;
+                signs.date = candidate.date;
+            }
+            Self::Time => {
+                let mut candidate = signs.clone();
+                candidate.time = parsed
+                    .calendar_time
+                    .unwrap_or_else(|| StudioSigns::default().time);
+                candidate.utc_datetime()?;
+                options.calendar_time = parsed.calendar_time;
+                signs.time = candidate.time;
             }
             Self::DemoScreen => {
                 if let Some(path) = &parsed.demo_screen {
@@ -409,7 +431,7 @@ fn apply_edit(menu: &mut Menu, session: &mut Session, signs: &mut ResMut<StudioS
         let mut candidate = (**signs).clone();
         match field.apply(session, &mut candidate, value) {
             Ok(()) => {
-                if matches!(field, Field::Subtitle | Field::Date) {
+                if matches!(field, Field::Subtitle | Field::Date | Field::Time) {
                     **signs = candidate;
                 }
                 menu.editing = None;
@@ -649,6 +671,7 @@ pub(crate) fn scroll_menu(
 pub(crate) fn refresh(
     menu: Res<Menu>,
     session: Res<Session>,
+    signs: Res<StudioSigns>,
     mut panels: Query<&mut Node, With<Panel>>,
     mut labels: Query<(&ValueLabel, &mut Text), Without<Status>>,
     mut statuses: Query<&mut Text, With<Status>>,
@@ -696,7 +719,9 @@ pub(crate) fn refresh(
         } else {
             let value = label.0.value(&session);
             if label.0 == Field::Date && value.is_empty() {
-                "Today (automatic)".into()
+                format!("{} (automatic)", signs.date)
+            } else if label.0 == Field::Time && value.is_empty() {
+                format!("{} (automatic)", signs.time.format("%H:%M"))
             } else if value.is_empty() {
                 "(empty)".into()
             } else {
@@ -758,6 +783,18 @@ mod tests {
         }
         assert_eq!(Field::Fps.parse("120").unwrap().fps, 120);
         assert!(Field::Date.parse("").unwrap().calendar_date.is_none());
+        assert!(Field::Time.parse("").unwrap().calendar_time.is_none());
+        assert_eq!(
+            Field::Time
+                .parse("00:00")
+                .unwrap()
+                .calendar_time
+                .unwrap()
+                .format("%H:%M")
+                .to_string(),
+            "00:00"
+        );
+        assert!(Field::Time.parse("24:00").is_err());
         assert_eq!(Field::Subtitle.parse("--test").unwrap().subtitle, "--test");
         assert_eq!(Field::Subtitle.parse("").unwrap().subtitle, "");
     }
@@ -787,6 +824,51 @@ mod tests {
             cartoon_status: Default::default(),
             art_status: Default::default(),
         }
+    }
+
+    #[test]
+    fn applying_time_in_menu_updates_studio_timestamp_not_just_options() {
+        let date = chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+        let initial_time = chrono::NaiveTime::from_hms_opt(13, 0, 0).unwrap();
+        let mut app = App::new();
+        app.insert_resource(demo_session())
+            .insert_resource(StudioSigns {
+                date,
+                time: initial_time,
+                ..default()
+            })
+            .insert_resource(Menu {
+                editing: Some((Field::Time, "00:00".into())),
+                ..default()
+            })
+            .add_systems(
+                Update,
+                |mut menu: ResMut<Menu>,
+                 mut session: ResMut<Session>,
+                 mut signs: ResMut<StudioSigns>| {
+                    apply_edit(&mut menu, &mut session, &mut signs);
+                },
+            );
+        app.update();
+        let signs = app.world().resource::<StudioSigns>();
+        assert_eq!(signs.date, date);
+        assert_eq!(signs.time.format("%H:%M").to_string(), "00:00");
+        assert_eq!(
+            app.world().resource::<Session>().options.calendar_time,
+            Some(signs.time)
+        );
+        assert!(app.world().resource::<Menu>().error.is_empty());
+        app.world_mut().resource_mut::<Menu>().editing = Some((Field::Time, "24:00".into()));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<StudioSigns>()
+                .time
+                .format("%H:%M")
+                .to_string(),
+            "00:00"
+        );
+        assert!(!app.world().resource::<Menu>().error.is_empty());
     }
 
     #[test]
