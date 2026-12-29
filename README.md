@@ -465,7 +465,7 @@ restart the app. Capture failures appear in diagnostics and the terminal.
 
 ## Classic and vertical Shorts studio
 
-![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-anatomical-contours.png)
+![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-display-fix.png)
 
 Both aspect ratios use the same executable. Start **Classic** without
 additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
@@ -487,13 +487,15 @@ body art with separate inward arms ready for future gesture effects.
   quarter is a separate, fixed portrait view of one host. The automatic
   director is disabled in Demo. **F2 → Shorts host gap** changes the separation
   in Talk; `--shorts-gap` sets its initial value (0–0.30). This setting is
-  session-local. **F3** prepares the same two audio sources as Classic.
+  session-local. **F3** opens the same recording setup as Classic, with
+  a scrollable portrait layout. Close the menu before using **H** to show
+  or hide diagnostics. **F4** can switch Talk/Demo even while a menu is open.
 - The window preview is not a new OBS profile; configure a separate 9:16
   OBS canvas if recording Shorts. No OBS settings are changed automatically.
 
-![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-anatomical-contours.png)
-![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-anatomical-contours.png)
-![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-anatomical-contours.png)
+![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-display-fix.png)
+![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-display-fix.png)
+![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-display-fix.png)
 
 For deterministic visual inspection without any microphone or playback capture:
 
