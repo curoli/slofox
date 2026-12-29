@@ -1,14 +1,16 @@
 //! Aspect-preserving window size controls. Sizes use whole pixels rather than
 //! resizing the studio cameras or stretching the rendered image.
 use bevy::{
+    ecs::system::{NonSendMarker, SystemParam},
     input::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
     },
     prelude::*,
     window::{
-        Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow, WindowMode, WindowResizeConstraints,
+        Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow, WindowEvent, WindowMode, WindowResized,
     },
+    winit::WINIT_WINDOWS,
 };
 
 use crate::{Session, settings::Menu};
@@ -86,6 +88,14 @@ fn direction(input: &KeyboardInput, menu_open: bool) -> Option<Direction> {
     }
 }
 
+#[derive(SystemParam)]
+pub(crate) struct ResizeBackend<'w, 's> {
+    synchronous_resize: Local<'s, Option<(Entity, UVec2)>>,
+    resized: MessageWriter<'w, WindowResized>,
+    window_events: MessageWriter<'w, WindowEvent>,
+    _main_thread: NonSendMarker,
+}
+
 pub(crate) fn controls(
     mut keyboard: MessageReader<KeyboardInput>,
     session: Res<Session>,
@@ -93,15 +103,38 @@ pub(crate) fn controls(
     mut windows: Query<(Entity, &mut Window, Option<&OnMonitor>), With<PrimaryWindow>>,
     monitors: Query<&Monitor>,
     primary: Query<&Monitor, With<PrimaryMonitor>>,
+    mut backend: ResizeBackend,
 ) {
     let Ok((entity, mut window, on_monitor)) = windows.single_mut() else {
         keyboard.clear();
+        backend.synchronous_resize.take();
         return;
     };
+    // X11 acknowledges native resize requests with a subsequent Resized
+    // event. Wayland (and some other backends) instead return the actual new
+    // size immediately. Publish that acknowledgement at the start of the
+    // following update, so the camera and renderer see the same size.
+    if let Some((owner, actual)) = backend.synchronous_resize.take()
+        && owner == entity
+        && window.physical_size() != actual
+    {
+        window
+            .resolution
+            .set_physical_resolution(actual.x, actual.y);
+        let event = WindowResized {
+            window: entity,
+            width: window.width(),
+            height: window.height(),
+        };
+        backend.resized.write(event.clone());
+        backend.window_events.write(event.into());
+    }
     let monitor = on_monitor
         .and_then(|link| monitors.get(link.0).ok())
         .or_else(|| primary.single().ok())
         .map(|monitor| (monitor.physical_size(), monitor.scale_factor));
+    let current = window.physical_size();
+    let mut desired = current;
     for input in keyboard.read() {
         if input.window != entity || window.mode != WindowMode::Windowed {
             continue;
@@ -109,33 +142,46 @@ pub(crate) fn controls(
         let Some(direction) = direction(input, menu.open || menu.recording_open) else {
             continue;
         };
-        if let Some(size) = next_size(
-            window.physical_size(),
-            session.options.shorts,
-            direction,
-            monitor,
-        ) {
-            // One request per physical keypress. Do not write the resolution
-            // in response to resize events: the compositor remains free to
-            // enforce its own window constraints, without feedback loops.
-            window.resolution.set_physical_resolution(size.x, size.y);
-            if !window.resizable {
-                // In Wayland the size request does not automatically update
-                // the fixed-size hints. Update both bounds in native logical
-                // pixels to keep the compositor from restoring the old size.
-                let scale = window.resolution.base_scale_factor();
-                let width = (size.x as f32 / scale).round();
-                let height = (size.y as f32 / scale).round();
-                window.resize_constraints = WindowResizeConstraints {
-                    min_width: width,
-                    max_width: width,
-                    min_height: height,
-                    max_height: height,
-                };
-            }
-            info!("Studio window resize requested: {} × {}", size.x, size.y);
+        if let Some(size) = next_size(desired, session.options.shorts, direction, monitor) {
+            desired = size;
         }
     }
+    if desired == current {
+        return;
+    }
+
+    // Do not change the Bevy Window component before the native resize is
+    // acknowledged. On an asynchronous backend this would otherwise cause
+    // depth and color attachments to have different extents for one frame.
+    // Use the safe Winit handle on the main thread; never chase resize
+    // events with additional requests.
+    WINIT_WINDOWS.with_borrow(|windows| {
+        let Some(native) = windows.get_window(entity) else {
+            return;
+        };
+        let mut target = native.inner_size();
+        target.width = desired.x;
+        target.height = desired.y;
+        if !window.resizable {
+            // Fixed-size hints must follow each requested size, particularly
+            // on Wayland, where request_inner_size doesn't adjust them.
+            // Update both before the next compositor commit.
+            if desired.x > current.x || desired.y > current.y {
+                native.set_max_inner_size(Some(target));
+                native.set_min_inner_size(Some(target));
+            } else {
+                native.set_min_inner_size(Some(target));
+                native.set_max_inner_size(Some(target));
+            }
+        }
+        if let Some(actual) = native.request_inner_size(target) {
+            *backend.synchronous_resize = Some((entity, UVec2::new(actual.width, actual.height)));
+        }
+        info!(
+            "Studio window resize requested: {} × {}",
+            desired.x, desired.y
+        );
+    });
 }
 
 /// Responsive heights for menu rows whose text wraps differently in small
