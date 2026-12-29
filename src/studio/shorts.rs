@@ -1,0 +1,640 @@
+//! Dedicated vertical studio. Its camera director consumes the same raw
+//! speech activity as the Classic mouth animation, but never changes audio.
+use super::{Geometry, Host, StudioCamera, object};
+use bevy::{
+    camera::{ScalingMode, Viewport, visibility::RenderLayers},
+    prelude::*,
+    render::view::NoIndirectDrawing,
+    window::PrimaryWindow,
+};
+use slofox::config::{ShortsView, StudioLayout};
+
+const CUT_PERIOD: f32 = 3.2;
+const ATTACK: f32 = 0.18;
+const RELEASE: f32 = 0.45;
+const HEIGHTS: [f32; 2] = [2.78, 2.92];
+// Extents of the standing silhouettes, relative to their canvas centre.
+const HALF_WIDTHS: [f32; 2] = [0.44, 0.49];
+
+#[derive(Debug)]
+pub(crate) struct Director {
+    speaking: [bool; 2],
+    age: [f32; 2],
+    single: Option<usize>,
+    elapsed: f32,
+    pub view: ShortsView,
+}
+impl Default for Director {
+    fn default() -> Self {
+        Self {
+            speaking: [false; 2],
+            age: [0.0; 2],
+            single: None,
+            elapsed: 0.0,
+            view: ShortsView::Wide,
+        }
+    }
+}
+impl Director {
+    fn step(&mut self, raw: [bool; 2], dt: f32) {
+        let dt = dt.max(0.0);
+        for (i, active) in raw.into_iter().enumerate() {
+            if active == self.speaking[i] {
+                self.age[i] = 0.0;
+            } else {
+                self.age[i] += dt;
+                if self.age[i] >= if active { ATTACK } else { RELEASE } {
+                    self.speaking[i] = active;
+                    self.age[i] = 0.0;
+                }
+            }
+        }
+        let single = match self.speaking {
+            [true, false] => Some(0),
+            [false, true] => Some(1),
+            _ => None,
+        };
+        if single != self.single {
+            self.single = single;
+            self.elapsed = 0.0;
+        } else if single.is_some() {
+            self.elapsed = (self.elapsed + dt).rem_euclid(2.0 * CUT_PERIOD);
+        }
+        let next = if self.elapsed >= CUT_PERIOD {
+            match single {
+                Some(0) => ShortsView::Jati,
+                Some(1) => ShortsView::Oli,
+                _ => ShortsView::Wide,
+            }
+        } else {
+            ShortsView::Wide
+        };
+        // If a cut is due just after speech stopped, don't start a flash
+        // of a close-up during the release debounce. A close-up already
+        // on screen is still held through short syllable/word gaps.
+        self.view = if self.view == ShortsView::Wide && single.is_some_and(|i| !raw[i]) {
+            ShortsView::Wide
+        } else {
+            next
+        };
+    }
+}
+
+/// A repeatable synthetic conversation: silence, Jati with a short word
+/// gap, overlap, Oli, then silence. No microphone or playback capture.
+pub(crate) fn demo_level(seconds: f32, index: usize) -> f32 {
+    let t = seconds.rem_euclid(26.0);
+    let talking = match index {
+        0 => (1.0..13.0).contains(&t) && !(5.0..5.20).contains(&t),
+        1 => (11.0..23.0).contains(&t),
+        _ => false,
+    };
+    if talking {
+        0.045 + 0.070 * (t * 8.7).sin().abs()
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn advance(time: Res<Time>, mut session: ResMut<crate::Session>) {
+    if !session.options.shorts {
+        return;
+    }
+    let previous = session.shorts_director.view;
+    if session.options.studio_layout == StudioLayout::Demo {
+        session.shorts_director = Director::default();
+    } else {
+        let raw = std::array::from_fn(|i| session.levels[i] > session.options.input_threshold(i));
+        session.shorts_director.step(raw, time.delta_secs());
+    }
+    if previous != session.shorts_director.view {
+        info!("Shorts Talk view: {:?}", session.shorts_director.view);
+    }
+}
+
+pub(super) fn registration(index: usize) -> super::demo_set::Registration {
+    let old = super::demo_set::Registration::host(index);
+    // Head registration is measured in the original head texture space.
+    // The following offsets keep the same existing animated head in place.
+    let (ratio, offset, cut) = if index == 0 {
+        (0.80, Vec2::new(191.0, 6.0), Vec2::new(256.0, 296.0))
+    } else {
+        (0.75, Vec2::new(214.0, 10.0), Vec2::new(210.0, 240.0))
+    };
+    super::demo_set::Registration {
+        source: old.source,
+        factor: old.factor * ratio,
+        offset,
+        height: HEIGHTS[index],
+        cut,
+    }
+}
+
+pub(crate) fn host_x(index: usize, gap: f32) -> f32 {
+    let distance = HALF_WIDTHS[0] + HALF_WIDTHS[1] + gap;
+    if index == 0 {
+        -distance * 0.5
+    } else {
+        distance * 0.5
+    }
+}
+
+fn image(bytes: &[u8]) -> Image {
+    Image::from_buffer(
+        bytes,
+        bevy::image::ImageType::Extension("png"),
+        bevy::image::CompressedImageFormats::NONE,
+        true,
+        bevy::image::ImageSampler::linear(),
+        bevy::asset::RenderAssetUsages::default(),
+    )
+    .expect("bundled Shorts artwork must be a PNG")
+}
+
+pub(super) fn spawn_body(
+    commands: &mut Commands,
+    parent: Entity,
+    index: usize,
+    (center, size): (Vec2, Vec2),
+    meshes: &mut Assets<Mesh>,
+    (images, materials): (&mut Assets<Image>, &mut Assets<StandardMaterial>),
+) -> Entity {
+    let (body, arm) = if index == 0 {
+        (
+            include_bytes!("../../assets/avatars/shorts/jati-standing-body.png").as_slice(),
+            include_bytes!("../../assets/avatars/shorts/jati-standing-arm.png").as_slice(),
+        )
+    } else {
+        (
+            include_bytes!("../../assets/avatars/shorts/oli-standing-body.png").as_slice(),
+            include_bytes!("../../assets/avatars/shorts/oli-standing-arm.png").as_slice(),
+        )
+    };
+    let material =
+        |images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>, bytes, bias| {
+            materials.add(StandardMaterial {
+                base_color_texture: Some(images.add(image(bytes))),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                depth_bias: bias,
+                ..default()
+            })
+        };
+    let mesh = meshes.add(Rectangle::new(size.x, size.y));
+    let rear_bytes = if index == 0 {
+        include_bytes!("../../assets/avatars/shorts/jati-standing-rear-hair.png").as_slice()
+    } else {
+        include_bytes!("../../assets/avatars/shorts/oli-standing-rear-hair.png").as_slice()
+    };
+    let rear_material = material(images, materials, rear_bytes, -2.0);
+    let rear = object(
+        commands,
+        Some(parent),
+        &mesh,
+        &rear_material,
+        Transform::from_xyz(center.x, center.y, -0.035),
+    );
+    commands.entity(rear).insert((
+        super::art::ArtLayer,
+        Name::new("Fixed genuine rear hair behind standing neck"),
+    ));
+    let body_material = material(images, materials, body, -1.0);
+    let entity = object(
+        commands,
+        Some(parent),
+        &mesh,
+        &body_material,
+        Transform::from_xyz(center.x, center.y, -0.02),
+    );
+    commands.entity(entity).insert((
+        super::art::ArtLayer,
+        Name::new("Standing torso, outer arm and legs"),
+    ));
+    let arm_material = material(images, materials, arm, -0.8);
+    let arm = object(
+        commands,
+        Some(parent),
+        &mesh,
+        &arm_material,
+        Transform::from_xyz(center.x, center.y, -0.019),
+    );
+    commands.entity(arm).insert((
+        super::art::ArtLayer,
+        Name::new("Independent inward arm (standing)"),
+    ));
+    entity
+}
+
+// Deep blue-green studio panels, warm geometric accents, and subtle
+// vignette. The backdrop is deliberately independent of the two avatars.
+pub(super) fn setup_background(
+    commands: &mut Commands,
+    geometry: &Geometry,
+    meshes: &mut Assets<Mesh>,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    // A soft contact shadow beneath each standing figure prevents the
+    // silhouettes appearing to float in front of the vertical backdrop.
+    let (sw, sh) = (96u32, 32u32);
+    let mut shadow = Vec::with_capacity((sw * sh * 4) as usize);
+    for y in 0..sh {
+        for x in 0..sw {
+            let nx = (x as f32 / (sw - 1) as f32) * 2.0 - 1.0;
+            let ny = (y as f32 / (sh - 1) as f32) * 2.0 - 1.0;
+            let d = nx * nx + ny * ny;
+            let alpha = ((1.0 - d).max(0.0).powi(2) * 135.0) as u8;
+            shadow.extend([5, 12, 19, alpha]);
+        }
+    }
+    let shadow_image = Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: sw,
+            height: sh,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        shadow,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    let shadow_material = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(shadow_image)),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        depth_bias: -3.0,
+        ..default()
+    });
+    for index in 0..2 {
+        let mesh = meshes.add(Rectangle::new(if index == 0 { 0.67 } else { 0.85 }, 0.12));
+        let shadow = object(
+            commands,
+            None,
+            &mesh,
+            &shadow_material,
+            Transform::from_xyz(host_x(index, 0.06), 0.025, -0.45),
+        );
+        commands.entity(shadow).insert(ShortShadow(index));
+    }
+    let width = 512u32;
+    let height = 768u32;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let nx = x as f32 / (width - 1) as f32 * 2.0 - 1.0;
+            let ny = y as f32 / (height - 1) as f32;
+            let glow = (-(nx * nx * 2.7 + (ny - 0.44).powi(2) * 7.0)).exp();
+            let floor = ((ny - 0.85) * 18.0).clamp(0.0, 1.0);
+            let r = 17.0 + glow * 20.0 + floor * 7.0;
+            let g = 35.0 + glow * 42.0 - floor * 9.0;
+            let b = 49.0 + glow * 40.0 - floor * 13.0;
+            rgba.extend([r as u8, g as u8, b as u8, 255]);
+        }
+    }
+    let backdrop = Image::new(
+        bevy::render::render_resource::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        rgba,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    let back = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(backdrop)),
+        unlit: true,
+        ..default()
+    });
+    object(
+        commands,
+        None,
+        &meshes.add(Rectangle::new(4.0, 4.4)),
+        &back,
+        Transform::from_xyz(0.0, 1.65, -1.0),
+    );
+    let brass = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(198, 154, 92),
+        unlit: true,
+        ..default()
+    });
+    let dim = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(61, 91, 100),
+        unlit: true,
+        ..default()
+    });
+    for side in [-1.0, 1.0] {
+        for (i, offset) in [0.78, 0.86, 1.07, 1.13, 1.28].into_iter().enumerate() {
+            let material = if i == 1 || i == 3 { &brass } else { &dim };
+            object(
+                commands,
+                None,
+                &geometry.cube,
+                material,
+                Transform::from_xyz(side * offset, 1.70, -0.97)
+                    .with_scale(Vec3::new(0.009, 3.8, 0.008)),
+            );
+        }
+        object(
+            commands,
+            None,
+            &geometry.cube,
+            &dim,
+            Transform::from_xyz(side * 0.99, 0.18, -0.96).with_scale(Vec3::new(0.62, 0.015, 0.01)),
+        );
+        object(
+            commands,
+            None,
+            &geometry.cube,
+            &brass,
+            Transform::from_xyz(side * 0.99, 3.13, -0.96).with_scale(Vec3::new(0.62, 0.009, 0.01)),
+        );
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct ShortShadow(usize);
+#[derive(Component)]
+pub(crate) struct ShortCamera(Option<usize>);
+#[derive(Component)]
+pub(crate) struct DemoPanel;
+#[derive(Component)]
+pub(crate) struct DemoImage;
+
+fn orthographic(height: f32) -> Projection {
+    Projection::Orthographic(OrthographicProjection {
+        scaling_mode: ScalingMode::FixedVertical {
+            viewport_height: height,
+        },
+        ..OrthographicProjection::default_3d()
+    })
+}
+
+pub(super) fn setup_cameras(commands: &mut Commands) {
+    commands.spawn((
+        ShortCamera(None),
+        StudioCamera,
+        Camera3d::default(),
+        orthographic(3.2),
+        Camera {
+            order: 0,
+            ..default()
+        },
+        RenderLayers::from_layers(&[0, 1, 2]),
+        Msaa::Off,
+        NoIndirectDrawing,
+        Transform::from_xyz(0.0, 1.48, 6.0).looking_at(Vec3::new(0.0, 1.48, 0.0), Vec3::Y),
+    ));
+    for i in 0..2 {
+        commands.spawn((
+            ShortCamera(Some(i)),
+            Camera3d::default(),
+            orthographic(1.38),
+            Camera {
+                order: 1 + i as isize,
+                is_active: false,
+                ..default()
+            },
+            RenderLayers::from_layers(&[0, i + 1]),
+            Msaa::Off,
+            NoIndirectDrawing,
+            Transform::from_xyz(0.0, 2.4, 6.0).looking_at(Vec3::new(0.0, 2.4, 0.0), Vec3::Y),
+        ));
+    }
+    // A window-sized UI camera keeps the existing F2/F3 panels above all
+    // viewports. It also draws the aspect-fit top-half demo material.
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 3,
+            clear_color: bevy::camera::ClearColorConfig::None,
+            ..default()
+        },
+        IsDefaultUiCamera,
+        RenderLayers::none(),
+    ));
+    commands
+        .spawn((
+            DemoPanel,
+            GlobalZIndex(-1),
+            Node {
+                display: Display::None,
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(50),
+                top: px(0),
+                left: px(0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgb_u8(20, 27, 34)),
+        ))
+        .with_children(|panel| {
+            panel.spawn((
+                DemoImage,
+                ImageNode::default(),
+                Node {
+                    width: percent(100),
+                    height: percent(100),
+                    ..default()
+                },
+            ));
+        });
+}
+
+pub(crate) fn assign_host_layers(
+    mut commands: Commands,
+    session: Res<crate::Session>,
+    hosts: Query<(Entity, &Host)>,
+    children: Query<&Children>,
+) {
+    if !session.options.shorts {
+        return;
+    }
+    for (entity, host) in &hosts {
+        let mut pending = vec![entity];
+        while let Some(entity) = pending.pop() {
+            commands
+                .entity(entity)
+                .insert(RenderLayers::layer(host.index + 1));
+            if let Ok(descendants) = children.get(entity) {
+                pending.extend(descendants.iter());
+            }
+        }
+    }
+}
+
+pub(crate) fn update(
+    session: Res<crate::Session>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut shadows: Query<(&ShortShadow, &mut Transform), Without<ShortCamera>>,
+    mut cameras: Query<(
+        &ShortCamera,
+        &mut Camera,
+        &mut Projection,
+        &mut Transform,
+        &mut RenderLayers,
+    )>,
+) {
+    if !session.options.shorts {
+        return;
+    }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let size = window.physical_size();
+    if size.x < 2 || size.y < 2 {
+        return;
+    }
+    for (shadow, mut transform) in &mut shadows {
+        transform.translation.x = host_x(shadow.0, session.options.shorts_gap);
+    }
+    let demo = session.options.studio_layout == StudioLayout::Demo;
+    let shot = session
+        .options
+        .shorts_view
+        .unwrap_or(session.shorts_director.view);
+    let aspect = size.x as f32 / size.y as f32;
+    let frame = |index: Option<usize>| {
+        if let Some(i) = index {
+            (
+                host_x(i, session.options.shorts_gap) - if i == 0 { 0.045 } else { 0.015 },
+                HEIGHTS[i] - 0.56,
+                1.22,
+                RenderLayers::from_layers(&[0, i + 1]),
+            )
+        } else {
+            let width = 2.0 * (HALF_WIDTHS[0] + HALF_WIDTHS[1]) + session.options.shorts_gap + 0.12;
+            let height = (width / aspect).max(HEIGHTS[1] + 0.20);
+            (
+                0.0,
+                HEIGHTS[1] * 0.5,
+                height,
+                RenderLayers::from_layers(&[0, 1, 2]),
+            )
+        }
+    };
+    for (kind, mut camera, mut projection, mut transform, mut layers) in &mut cameras {
+        let index = if let Some(index) = kind.0 {
+            camera.is_active = demo;
+            let left = size.x / 2;
+            let top = size.y / 2;
+            camera.viewport = Some(Viewport {
+                physical_position: UVec2::new(if index == 0 { 0 } else { left }, top),
+                physical_size: UVec2::new(
+                    if index == 0 { left } else { size.x - left },
+                    size.y - top,
+                ),
+                ..default()
+            });
+            Some(index)
+        } else {
+            camera.is_active = !demo;
+            camera.viewport = None;
+            match shot {
+                ShortsView::Wide => None,
+                ShortsView::Jati => Some(0),
+                ShortsView::Oli => Some(1),
+            }
+        };
+        let (x, y, h, r) = frame(index);
+        *layers = r;
+        *projection = orthographic(h);
+        *transform = Transform::from_xyz(x, y, 6.0).looking_at(Vec3::new(x, y, 0.0), Vec3::Y);
+    }
+}
+
+pub(crate) fn update_screen(
+    session: Res<crate::Session>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut panels: Query<&mut Node, (With<DemoPanel>, Without<DemoImage>)>,
+    mut content: Query<(&mut ImageNode, &mut Node), With<DemoImage>>,
+    mut images: ResMut<Assets<Image>>,
+    mut last: Local<Option<(Option<std::path::PathBuf>, f32)>>,
+) {
+    if !session.options.shorts {
+        return;
+    }
+    let demo = session.options.studio_layout == StudioLayout::Demo;
+    for mut panel in &mut panels {
+        panel.display = if demo { Display::Flex } else { Display::None };
+    }
+    if !demo {
+        return;
+    }
+    let Ok(window) = windows.single() else { return };
+    let size = window.physical_size();
+    if size.x == 0 || size.y == 0 {
+        return;
+    }
+    let path = &session.options.demo_screen;
+    if last.as_ref().is_none_or(|(p, _)| p != path) {
+        let image = path
+            .as_ref()
+            .and_then(|p| match super::demo_set::read_screen(p) {
+                Ok(image) => Some(image),
+                Err(e) => {
+                    warn!("Shorts demo screen: {e}");
+                    None
+                }
+            })
+            .unwrap_or_else(slofox::signs::StudioSigns::demo_preview_image);
+        let aspect = image.width() as f32 / image.height().max(1) as f32;
+        let handle = images.add(image);
+        for (mut node, _) in &mut content {
+            node.image = handle.clone();
+        }
+        *last = Some((path.clone(), aspect));
+    }
+    let aspect = last.as_ref().unwrap().1;
+    let target = 2.0 * size.x as f32 / size.y as f32;
+    for (_, mut node) in &mut content {
+        node.width = percent(100.0 * (aspect / target).min(1.0));
+        node.height = percent(100.0 * (target / aspect).min(1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn run(d: &mut Director, raw: [bool; 2], seconds: f32) {
+        for _ in 0..(seconds * 100.0).round() as usize {
+            d.step(raw, 0.01);
+        }
+    }
+    #[test]
+    fn no_new_closeup_during_release_debounce() {
+        let mut d = Director::default();
+        run(&mut d, [false, true], 3.2);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, false], 0.30);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, true], 0.10);
+        assert_eq!(d.view, ShortsView::Oli);
+        run(&mut d, [false, false], 0.20);
+        assert_eq!(d.view, ShortsView::Oli);
+        run(&mut d, [false, false], 0.30);
+        assert_eq!(d.view, ShortsView::Wide);
+    }
+    #[test]
+    fn wide_when_no_single_speaker_and_alternates_only_in_solo() {
+        let mut d = Director::default();
+        run(&mut d, [false, false], 1.0);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [true, false], 3.7);
+        assert_eq!(d.view, ShortsView::Jati);
+        run(&mut d, [false, false], 0.2); // short word gap: no cut
+        assert_eq!(d.view, ShortsView::Jati);
+        run(&mut d, [true, true], 0.3);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, true], 4.0);
+        assert_eq!(d.view, ShortsView::Oli);
+        run(&mut d, [false, true], 3.0);
+        assert_eq!(d.view, ShortsView::Wide);
+        run(&mut d, [false, false], 0.5);
+        assert_eq!(d.view, ShortsView::Wide);
+    }
+}

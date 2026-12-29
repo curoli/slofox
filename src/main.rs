@@ -29,6 +29,7 @@ use studio::{AnimatedPart, ArmBounds, Host, PartKind, StudioCamera, UpperLipCont
 struct Session {
     options: Options,
     layout: studio::demo_set::LayoutMotion,
+    shorts_director: studio::shorts::Director,
     readers: Vec<Reader>,
     envelopes: [Envelope; 2],
     poses: [SpeechPose; 2],
@@ -227,6 +228,7 @@ fn main() -> ExitCode {
             options.microphone_formant_scale,
         ],
         layout: studio::demo_set::LayoutMotion::default(),
+        shorts_director: Default::default(),
         options,
         readers,
         envelopes: Default::default(),
@@ -239,6 +241,17 @@ fn main() -> ExitCode {
         cartoon_status,
         art_status,
     };
+    let shorts_width = if session.options.shorts {
+        session.options.shorts_width
+    } else {
+        1280
+    };
+    let shorts_height = if session.options.shorts {
+        shorts_width / 9 * 16
+    } else {
+        720
+    };
+    let shorts = session.options.shorts;
     let exit = App::new()
         .insert_resource(ClearColor(Color::srgb_u8(21, 31, 49)))
         .insert_resource(session)
@@ -247,20 +260,30 @@ fn main() -> ExitCode {
         .insert_resource(recording_ui::RecordingUi::new(legacy))
         .insert_resource(signs)
         .insert_resource(WinitSettings::continuous())
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Slofox — Talk Show Studio".into(),
-                resolution: WindowResolution::new(1280, 720).with_scale_factor_override(1.0),
-                present_mode,
+        .add_plugins(
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: if shorts {
+                        "Slofox — Shorts Studio"
+                    } else {
+                        "Slofox — Talk Show Studio"
+                    }
+                    .into(),
+                    resolution: WindowResolution::new(shorts_width, shorts_height)
+                        .with_scale_factor_override(1.0),
+                    resizable: !shorts,
+                    present_mode,
+                    ..default()
+                }),
                 ..default()
             }),
-            ..default()
-        }))
+        )
         .add_plugins(studio::art::register_bundled_art)
         .add_plugins(MaterialPlugin::<studio::art::ArtMaterial>::default())
         .add_plugins(studio::cartoon::register_local_assets)
         .add_plugins(FrameTimeDiagnosticsPlugin::default())
         .add_observer(studio::cartoon::bind_rig)
+        .add_systems(PostStartup, studio::shorts::assign_host_layers)
         .add_systems(First, pace_frames)
         .add_systems(
             Startup,
@@ -290,6 +313,7 @@ fn main() -> ExitCode {
                     .chain(),
                 (
                     studio::demo_set::advance,
+                    studio::shorts::advance,
                     animate_hosts,
                     animate_parts,
                     studio::cartoon::animate,
@@ -299,6 +323,8 @@ fn main() -> ExitCode {
                     studio::art::update,
                     studio::demo_set::update,
                     studio::demo_set::update_screen,
+                    studio::shorts::update,
+                    studio::shorts::update_screen,
                     overlay,
                     finish,
                 )
@@ -410,7 +436,11 @@ fn update_audio(time: Res<Time>, mut session: ResMut<Session>) {
                 _ => (350.0, 850.0),
             };
             Features {
-                rms: audio::demo_level(voice_time, index),
+                rms: if session.options.shorts && !session.options.demo_overlap {
+                    studio::shorts::demo_level(elapsed, index)
+                } else {
+                    audio::demo_level(voice_time, index)
+                },
                 formants: Some(Formants { first, second }),
                 spectral: None,
             }
@@ -493,8 +523,11 @@ fn animate_hosts(
         };
         transform.translation.y = height;
         let side = if host.index == 0 { -1.0 } else { 1.0 };
-        transform.translation.x =
-            side * (0.76 + (studio::demo_set::DEMO_HOST_X - 0.76) * session.layout.progress());
+        transform.translation.x = if session.options.shorts {
+            studio::shorts::host_x(host.index, session.options.shorts_gap)
+        } else {
+            side * (0.76 + (studio::demo_set::DEMO_HOST_X - 0.76) * session.layout.progress())
+        };
     }
 }
 
@@ -639,6 +672,9 @@ fn move_camera(
     session: Res<Session>,
     mut cameras: Query<&mut Transform, With<StudioCamera>>,
 ) {
+    if session.options.shorts {
+        return;
+    }
     // All layouts are now framed by the one centered camera.
     let (talk_position, talk_target) = if session.options.portrait_preview {
         (Vec3::new(0.0, 2.13, 2.20), Vec3::new(0.0, 1.96, 0.0))

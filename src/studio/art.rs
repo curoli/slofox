@@ -169,6 +169,132 @@ const OLI_SPLIT_HEADS: [(&str, &[u8]); 10] = [
         include_bytes!("../../assets/avatars/cartoon/oli-art-right-rear.png"),
     ),
 ];
+// Physically separated standing heads. Classic retains its exact existing assets.
+const SHORTS_SPLIT_HEADS: [(&str, &[u8]); 20] = [
+    (
+        "jati-art-left-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-left-shorts-face.png"),
+    ),
+    (
+        "jati-art-left-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-left-shorts-rear.png"),
+    ),
+    (
+        "jati-art-mid-left-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-mid-left-shorts-face.png"),
+    ),
+    (
+        "jati-art-mid-left-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-mid-left-shorts-rear.png"),
+    ),
+    (
+        "jati-art-front-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-front-shorts-face.png"),
+    ),
+    (
+        "jati-art-front-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-front-shorts-rear.png"),
+    ),
+    (
+        "jati-art-mid-right-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-mid-right-shorts-face.png"),
+    ),
+    (
+        "jati-art-mid-right-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-mid-right-shorts-rear.png"),
+    ),
+    (
+        "jati-art-right-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-right-shorts-face.png"),
+    ),
+    (
+        "jati-art-right-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-right-shorts-rear.png"),
+    ),
+    (
+        "oli-art-left-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-left-shorts-face.png"),
+    ),
+    (
+        "oli-art-left-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-left-shorts-rear.png"),
+    ),
+    (
+        "oli-art-mid-left-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-mid-left-shorts-face.png"),
+    ),
+    (
+        "oli-art-mid-left-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-mid-left-shorts-rear.png"),
+    ),
+    (
+        "oli-art-front-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-front-shorts-face.png"),
+    ),
+    (
+        "oli-art-front-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-front-shorts-rear.png"),
+    ),
+    (
+        "oli-art-mid-right-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-mid-right-shorts-face.png"),
+    ),
+    (
+        "oli-art-mid-right-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-mid-right-shorts-rear.png"),
+    ),
+    (
+        "oli-art-right-shorts-face.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-right-shorts-face.png"),
+    ),
+    (
+        "oli-art-right-shorts-rear.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-right-shorts-rear.png"),
+    ),
+];
+// Signed distance of the exact Shorts face alpha; stored in linear alpha.
+const SHORTS_FACE_SDFS: [(&str, &[u8]); 10] = [
+    (
+        "jati-art-front-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-front-shorts-sdf.png"),
+    ),
+    (
+        "jati-art-left-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-left-shorts-sdf.png"),
+    ),
+    (
+        "jati-art-mid-left-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-mid-left-shorts-sdf.png"),
+    ),
+    (
+        "jati-art-mid-right-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-mid-right-shorts-sdf.png"),
+    ),
+    (
+        "jati-art-right-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/jati-art-right-shorts-sdf.png"),
+    ),
+    (
+        "oli-art-front-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-front-shorts-sdf.png"),
+    ),
+    (
+        "oli-art-left-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-left-shorts-sdf.png"),
+    ),
+    (
+        "oli-art-mid-left-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-mid-left-shorts-sdf.png"),
+    ),
+    (
+        "oli-art-mid-right-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-mid-right-shorts-sdf.png"),
+    ),
+    (
+        "oli-art-right-shorts-sdf.png",
+        include_bytes!("../../assets/avatars/shorts/oli-art-right-shorts-sdf.png"),
+    ),
+];
 const OLI_SEATED_HEAD_MASKS: [(&str, &[u8]); 5] = [
     (
         "oli-art-left-head-layers.png",
@@ -404,6 +530,8 @@ pub(crate) fn register_bundled_art(app: &mut App) {
         .chain(BUNDLED_MASKS)
         .chain(OLI_SEATED_HEADS)
         .chain(OLI_SPLIT_HEADS)
+        .chain(SHORTS_SPLIT_HEADS)
+        .chain(SHORTS_FACE_SDFS)
         .chain(OLI_SEATED_HEAD_MASKS)
         .chain(BUNDLED_LAYER_MOUTHS)
         .chain(BUNDLED_TORSO_UNDERPAINT)
@@ -412,7 +540,12 @@ pub(crate) fn register_bundled_art(app: &mut App) {
     {
         let asset_path = Path::new("slofox/cartoon").join(name);
         registry.insert_asset(
-            PathBuf::from("assets/avatars/cartoon").join(name),
+            PathBuf::from(if name.contains("-shorts-") {
+                "assets/avatars/shorts"
+            } else {
+                "assets/avatars/cartoon"
+            })
+            .join(name),
             &asset_path,
             bytes,
         );
@@ -945,7 +1078,7 @@ pub(super) fn spawn_host(
     commands: &mut Commands,
     parent: Entity,
     index: usize,
-    (config, use_layers): (&ArtConfig, bool),
+    (config, use_layers, shorts_mode): (&ArtConfig, bool, bool),
     server: &AssetServer,
     (meshes, materials): (&mut Assets<Mesh>, &mut Assets<ArtMaterial>),
     (images, standard_materials): (&mut Assets<Image>, &mut Assets<StandardMaterial>),
@@ -985,10 +1118,26 @@ pub(super) fn spawn_host(
                 } else {
                     spec.idle.clone()
                 }),
-                split_face: (use_layers && index == 1)
-                    .then(|| server.load(spec.idle.replace("-idle.png", "-face.png"))),
-                split_rear: (use_layers && index == 1)
-                    .then(|| server.load(spec.idle.replace("-idle.png", "-rear.png"))),
+                split_face: (use_layers && (index == 1 || shorts_mode)).then(|| {
+                    server.load(spec.idle.replace(
+                        "-idle.png",
+                        if shorts_mode {
+                            "-shorts-face.png"
+                        } else {
+                            "-face.png"
+                        },
+                    ))
+                }),
+                split_rear: (use_layers && (index == 1 || shorts_mode)).then(|| {
+                    server.load(spec.idle.replace(
+                        "-idle.png",
+                        if shorts_mode {
+                            "-shorts-rear.png"
+                        } else {
+                            "-rear.png"
+                        },
+                    ))
+                }),
                 mouth_image: if use_layers {
                     let source = if key == 0 {
                         "left"
@@ -1007,7 +1156,9 @@ pub(super) fn spawn_host(
                 mask: use_layers.then(|| {
                     server.load(spec.idle.replace(
                         "-idle.png",
-                        if index == 1 {
+                        if shorts_mode {
+                            "-shorts-sdf.png"
+                        } else if index == 1 {
                             "-head-layers.png"
                         } else {
                             "-layers.png"
@@ -1047,7 +1198,7 @@ pub(super) fn spawn_host(
         None,
     );
     let arm_meshes = use_layers.then(|| std::array::from_fn(|_| meshes.add(body.clone())));
-    let rear_mesh = (use_layers && index == 1).then(|| meshes.add(body.clone()));
+    let rear_mesh = (use_layers && (index == 1 || shorts_mode)).then(|| meshes.add(body.clone()));
     let body_mesh = meshes.add(body);
     let mouth_mesh = meshes.add(mouth);
     let body_material = art_material(materials, views[center_view].idle_image.clone());
@@ -1071,11 +1222,20 @@ pub(super) fn spawn_host(
         ChildOf(root),
     ));
     let layered = if use_layers {
-        let registration = super::demo_set::Registration::host(index);
+        let registration = if shorts_mode {
+            super::shorts::registration(index)
+        } else {
+            super::demo_set::Registration::host(index)
+        };
         let center = fitted(spec, registration.uv(Vec2::new(512.0, 768.0)));
         let top_left = fitted(spec, registration.uv(Vec2::ZERO));
         let bottom_right = fitted(spec, registration.uv(Vec2::new(1024.0, 1536.0)));
-        let seated_body = super::demo_set::spawn_body(
+        let body = if shorts_mode {
+            super::shorts::spawn_body
+        } else {
+            super::demo_set::spawn_body
+        };
+        let seated_body = body(
             commands,
             root,
             index,
@@ -1088,7 +1248,7 @@ pub(super) fn spawn_host(
             let material = art_material(materials, views[center_view].idle_image.clone());
             let mut m = materials.get_mut(&material).unwrap();
             m.extension.layer.x = (i + 1) as f32;
-            if index == 1 && i == 0 {
+            if (index == 1 || shorts_mode) && i == 0 {
                 m.base.depth_bias = -1.5;
             }
 
@@ -1840,11 +2000,11 @@ pub(crate) fn update(
         };
     }
     let active = session.options.cartoon_art && session.art_status == Status::Ready;
-    if active != *was_active {
+    if active != *was_active || session.options.shorts {
         for (_, _, children) in &q.hosts {
             for child in children.iter() {
                 if let Ok(mut v) = q.original.get_mut(child) {
-                    *v = if active {
+                    *v = if active || session.options.shorts {
                         Visibility::Hidden
                     } else {
                         Visibility::Inherited
@@ -1852,7 +2012,7 @@ pub(crate) fn update(
                 }
             }
         }
-        if active {
+        if active && active != *was_active {
             info!("Artwork avatars: all gaze keyframes ready for both hosts");
         }
         *was_active = active;
@@ -1906,7 +2066,11 @@ pub(crate) fn update(
         root.scale = Vec3::ONE;
         if let Some(layered) = &rig.layered {
             let spec = &rig.views[rig.views.len() / 2].spec;
-            let registration = super::demo_set::Registration::host(index);
+            let registration = if session.options.shorts {
+                super::shorts::registration(index)
+            } else {
+                super::demo_set::Registration::host(index)
+            };
             let scale = registration.scale(1.20 / spec.bounds.height());
             let center = fitted(spec, registration.uv(Vec2::new(512.0, 768.0)));
             // One seated illustration and one live head rig throughout
@@ -1916,11 +2080,17 @@ pub(crate) fn update(
             let target = Vec3::new(
                 host.translation.x,
                 0.005 + registration.height * 0.5,
-                super::demo_set::seated_depth(host.translation.x, layout),
+                if session.options.shorts {
+                    0.0
+                } else {
+                    super::demo_set::seated_depth(host.translation.x, layout)
+                },
             );
             root.translation =
                 (target - host.translation - center.extend(0.0) * scale) / host.scale;
-            if let Ok((mut body, _)) = q.layers.get_mut(layered.seated_body) {
+            if !session.options.shorts
+                && let Ok((mut body, _)) = q.layers.get_mut(layered.seated_body)
+            {
                 let bottom = fitted(spec, registration.uv(Vec2::new(512.0, 1536.0))).y;
                 let anchor = fitted(spec, registration.uv(Vec2::new(512.0, registration.cut.y))).y;
                 let floor = ((0.005 - host.translation.y) / host.scale.y - root.translation.y)
@@ -1987,7 +2157,8 @@ pub(crate) fn update(
         // cannot show through the middle of the face during a turn.
         let mut arm_update = None;
         let mut rear_update = None;
-        let split_oli = layered_mode && index == 1 && (lower != 0 || blend > 0.0001);
+        let split_head = layered_mode
+            && (session.options.shorts || (index == 1 && (lower != 0 || blend > 0.0001)));
         if let Some(mut mesh) = meshes.get_mut(&rig.body_mesh) {
             let mut positions = Vec::with_capacity(a.vertices.len());
             let mut uvs_a = Vec::with_capacity(a.vertices.len());
@@ -2028,7 +2199,7 @@ pub(crate) fn update(
                         sample_morphed(b, b_rest, morph, &landmarks, *p1),
                     )
                 };
-                if split_oli {
+                if split_head {
                     // The rear hair and ears rotate with the head, not
                     // with the mandible or the eyelids. Keep the original
                     // gaze registration of their texture.
@@ -2108,7 +2279,7 @@ pub(crate) fn update(
             {
                 // In the accepted left fixed view preserve the old shared
                 // vertex positions exactly; other poses use rigid rear hair.
-                let (positions, ua, ub) = if split_oli {
+                let (positions, ua, ub) = if split_head {
                     (rear_positions, rear_ua, rear_ub)
                 } else {
                     (positions.clone(), uvs_a.clone(), uvs_b.clone())
@@ -2162,7 +2333,7 @@ pub(crate) fn update(
                 // Preserve the approved left endpoint's exact rendering.
                 // Every other Oli pose uses two independent RGBA textures
                 // with a small underlap behind the visible face.
-                let pick = |view: &ArtView| match (split_oli, layer_index) {
+                let pick = |view: &ArtView| match (split_head, layer_index) {
                     (true, 0) => view.split_rear.clone().unwrap(),
                     (true, 2) => view.split_face.clone().unwrap(),
                     _ => view.idle_image.clone(),
@@ -2186,7 +2357,13 @@ pub(crate) fn update(
                     material.extension.mask_from = ma.clone();
                     material.extension.mask_to = mb.clone();
                     material.extension.layer.z = body_mix;
-                    material.extension.layer.w = if split_oli { 3.0 } else { index as f32 };
+                    material.extension.layer.w = if session.options.shorts && layered_mode {
+                        if index == 0 { 4.0 } else { 5.0 }
+                    } else if split_head {
+                        3.0
+                    } else {
+                        index as f32
+                    };
                     if layer_index == 2 {
                         // Composite the complete speaking expression in
                         // the same warped UVs as the face itself.
@@ -2401,6 +2578,111 @@ mod tests {
                 overlap > 100,
                 "{face_name}, {rear_name}: insufficient overlap"
             );
+        }
+    }
+
+    #[test]
+    fn shorts_heads_keep_source_face_pixels_and_separate_hair_from_neck() {
+        let decode = |bytes| {
+            Image::from_buffer(
+                bytes,
+                bevy::image::ImageType::Extension("png"),
+                bevy::image::CompressedImageFormats::NONE,
+                true,
+                bevy::image::ImageSampler::linear(),
+                bevy::asset::RenderAssetUsages::default(),
+            )
+            .unwrap()
+            .data
+            .unwrap()
+        };
+        for pair in SHORTS_SPLIT_HEADS.chunks(2) {
+            let (face_name, face) = pair[0];
+            let (rear_name, rear) = pair[1];
+            let original_name = face_name.replace("-shorts-face.png", "-idle.png");
+            let original = BUNDLED_PNGS
+                .iter()
+                .find(|(name, _)| *name == original_name)
+                .unwrap()
+                .1;
+            let (width, height) = png_header_dimensions(face).unwrap();
+            assert_eq!(png_header_dimensions(face), png_header_dimensions(rear));
+            assert_eq!(png_header_dimensions(face), png_header_dimensions(original));
+            let (face, rear, raw) = (decode(face), decode(rear), decode(original));
+            let face_pixels = face.as_chunks::<4>().0;
+            let rear_pixels = rear.as_chunks::<4>().0;
+            let original_pixels = raw.as_chunks::<4>().0;
+            let face_end = (width * (height * 43 / 100 + 1)) as usize;
+            let rear_end = (width * (height / 2)) as usize;
+            assert!(
+                face_pixels[face_end..].iter().all(|p| p[3] == 0),
+                "{face_name}"
+            );
+            assert!(
+                rear_pixels[rear_end..].iter().all(|p| p[3] == 0),
+                "{rear_name}"
+            );
+            let overlap = face_pixels
+                .iter()
+                .zip(rear_pixels)
+                .filter(|(f, r)| f[3] > 200 && r[3] > 100)
+                .count();
+            assert!(
+                overlap > 100,
+                "{face_name}, {rear_name}: insufficient overlap"
+            );
+            for (f, o) in face_pixels.iter().zip(original_pixels) {
+                if f[3] == o[3] && o[3] > 230 {
+                    assert_eq!(&f[..3], &o[..3], "{face_name}: source face core changed");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shorts_signed_distance_atlas_matches_face_coverage() {
+        let decode = |bytes| {
+            Image::from_buffer(
+                bytes,
+                bevy::image::ImageType::Extension("png"),
+                bevy::image::CompressedImageFormats::NONE,
+                true,
+                bevy::image::ImageSampler::linear(),
+                bevy::asset::RenderAssetUsages::default(),
+            )
+            .unwrap()
+            .data
+            .unwrap()
+        };
+        for (name, atlas) in SHORTS_FACE_SDFS {
+            let face_name = name.replace("-sdf.png", "-face.png");
+            let face = SHORTS_SPLIT_HEADS
+                .iter()
+                .find(|(n, _)| *n == face_name)
+                .unwrap()
+                .1;
+            let (w, h) = png_header_dimensions(face).unwrap();
+            assert_eq!(png_header_dimensions(atlas), Some((1000, 1000)));
+            let face = decode(face);
+            let sdf = decode(atlas);
+            let mut inside = 0;
+            let mut outside = 0;
+            for y in (16..984).step_by(7) {
+                for x in (16..984).step_by(7) {
+                    let fx = x * w as usize / 1000;
+                    let fy = y * h as usize / 1000;
+                    let a = face[4 * (fy * w as usize + fx) + 3];
+                    let d = sdf[4 * (y * 1000 + x) + 3];
+                    if d > 165 {
+                        assert!(a >= 128, "{name} positive distance outside face");
+                        inside += 1;
+                    } else if d < 90 {
+                        assert!(a < 128, "{name} negative distance inside face");
+                        outside += 1;
+                    }
+                }
+            }
+            assert!(inside > 500 && outside > 500, "{name}");
         }
     }
 

@@ -29,6 +29,13 @@ pub enum StudioLayout {
     Demo,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ShortsView {
+    Wide,
+    Jati,
+    Oli,
+}
+
 #[derive(Parser, Debug, Clone)]
 #[command(version, about = "Two audio-driven 3D talk show hosts for OBS")]
 pub struct Options {
@@ -36,6 +43,14 @@ pub struct Options {
     pub subtitle: String,
     #[arg(long, value_parser = calendar_date, help = "Calendar date as YYYY-MM-DD (default: local date at startup)")]
     pub calendar_date: Option<chrono::NaiveDate>,
+    #[arg(long, conflicts_with_all = ["demo_setup_preview", "cartoon_avatars", "classic_avatars", "cartoon_model_dir"], help = "Vertical 9:16 Shorts studio with standing hosts")]
+    pub shorts: bool,
+    #[arg(long, default_value_t = 720, value_parser = shorts_width, help = "Shorts window width (multiples of 9, height is 16:9 relative to width)")]
+    pub shorts_width: u32,
+    #[arg(long, default_value_t = 0.06, value_parser = shorts_gap, help = "Shorts gap between the standing host silhouettes")]
+    pub shorts_gap: f32,
+    #[arg(long, requires_all = ["demo", "shorts"], value_enum, help = "Freeze a Shorts Talk view for synthetic visual QA")]
+    pub shorts_view: Option<ShortsView>,
     #[arg(long, help = "Animate synthetic conversation without recording audio")]
     pub demo: bool,
     #[arg(
@@ -191,6 +206,22 @@ impl Options {
             })
         }
     }
+}
+
+fn shorts_width(value: &str) -> Result<u32, String> {
+    let width: u32 = value.parse().map_err(|_| "expected an integer width")?;
+    if !(360..=1080).contains(&width) || !width.is_multiple_of(9) {
+        return Err("width must be a multiple of 9 between 360 and 1080".into());
+    }
+    Ok(width)
+}
+
+fn shorts_gap(value: &str) -> Result<f32, String> {
+    let gap: f32 = value.parse().map_err(|_| "expected a number")?;
+    if !gap.is_finite() || !(0.0..=0.30).contains(&gap) {
+        return Err("gap must be between 0 and 0.30".into());
+    }
+    Ok(gap)
 }
 
 fn calendar_date(value: &str) -> Result<chrono::NaiveDate, String> {

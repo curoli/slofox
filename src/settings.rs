@@ -41,6 +41,7 @@ pub(crate) enum Field {
     MouthMode,
     Portrait,
     StudioLayout,
+    ShortsGap,
     DemoScreen,
     Christmas,
     Cartoon,
@@ -49,10 +50,11 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::Subtitle,
         Self::Date,
         Self::StudioLayout,
+        Self::ShortsGap,
         Self::DemoScreen,
         Self::Christmas,
         Self::Cartoon,
@@ -71,6 +73,16 @@ impl Field {
         Self::Portrait,
         Self::Diagnostics,
     ];
+    fn visible(self, shorts: bool) -> bool {
+        if shorts {
+            !matches!(
+                self,
+                Self::Cartoon | Self::ArtCartoon | Self::Christmas | Self::Portrait
+            )
+        } else {
+            self != Self::ShortsGap
+        }
+    }
     fn label(self) -> &'static str {
         match self {
             Self::Subtitle => "Studio subtitle",
@@ -88,6 +100,7 @@ impl Field {
             Self::MouthMode => "Mouth animation",
             Self::Portrait => "Portrait framing",
             Self::StudioLayout => "Studio layout (F4)",
+            Self::ShortsGap => "Shorts host gap (0–0.30)",
             Self::DemoScreen => "Demo monitor image (PNG path)",
             Self::Christmas => "Christmas decorations",
             Self::Cartoon => "Cartoon 3D model (prototype)",
@@ -99,6 +112,7 @@ impl Field {
         Some(match self {
             Self::Subtitle => "--subtitle",
             Self::DemoScreen => "--demo-screen",
+            Self::ShortsGap => "--shorts-gap",
             Self::Date => "--calendar-date",
             Self::ChatGain => "--browser-gain",
             Self::MicGain => "--microphone-gain",
@@ -145,6 +159,7 @@ impl Field {
             .into(),
             Self::Portrait => on_off(options.portrait_preview),
             Self::StudioLayout => session.layout_label().into(),
+            Self::ShortsGap => options.shorts_gap.to_string(),
             Self::Christmas => on_off(options.christmas),
             Self::Cartoon => match session.cartoon_status {
                 crate::studio::cartoon::Status::Unavailable => "Models not installed".into(),
@@ -208,6 +223,7 @@ impl Field {
                 }
                 options.demo_screen = parsed.demo_screen;
             }
+            Self::ShortsGap => options.shorts_gap = parsed.shorts_gap,
             Self::ChatGain => options.browser_gain = parsed.browser_gain,
             Self::MicGain => options.microphone_gain = parsed.microphone_gain,
             Self::Threshold => options.threshold = parsed.threshold,
@@ -243,7 +259,7 @@ impl Field {
             Self::StudioLayout => session.toggle_layout(),
             Self::Christmas => session.options.christmas = !session.options.christmas,
             Self::Cartoon => {
-                if session.layout.progress() > 0.0 {
+                if session.options.shorts || session.layout.progress() > 0.0 {
                     return;
                 }
                 if session.cartoon_status == crate::studio::cartoon::Status::Ready {
@@ -254,7 +270,7 @@ impl Field {
                 }
             }
             Self::ArtCartoon => {
-                if session.layout.progress() > 0.0 {
+                if session.options.shorts || session.layout.progress() > 0.0 {
                     return;
                 }
                 if session.art_status == crate::studio::cartoon::Status::Ready {
@@ -309,7 +325,7 @@ fn text_label(value: &str, size: f32) -> impl Bundle {
     )
 }
 
-pub(crate) fn setup(mut commands: Commands) {
+pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
     commands.spawn((
         Panel, GlobalZIndex(10),
         Node {
@@ -332,7 +348,7 @@ pub(crate) fn setup(mut commands: Commands) {
         )).with_children(|panel| {
             panel.spawn((text_label("SLOFOX SETTINGS", 23.0), Node { height: px(32), flex_shrink: 0.0, ..default() }));
             panel.spawn((text_label("Click or use Tab. Enter applies/toggles; Escape cancels; wheel scrolls.", 13.0), Node { height: px(24), flex_shrink: 0.0, ..default() }));
-            for field in Field::ALL {
+            for field in Field::ALL.into_iter().filter(|f| f.visible(session.options.shorts)) {
                 panel.spawn(Node {
                     display: Display::Flex, height: px(28), flex_shrink: 0.0,
                     align_items: AlignItems::Center, column_gap: px(8),
@@ -497,16 +513,20 @@ pub(crate) fn interact(
                     continue;
                 }
                 let reverse = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+                let fields: Vec<_> = Field::ALL
+                    .into_iter()
+                    .filter(|f| f.visible(session.options.shorts))
+                    .collect();
                 let position = menu
                     .focused
-                    .and_then(|field| Field::ALL.iter().position(|f| *f == field));
+                    .and_then(|field| fields.iter().position(|f| *f == field));
                 let next = match (position, reverse) {
                     (None, false) => 0,
-                    (None, true) => Field::ALL.len() - 1,
-                    (Some(i), false) => (i + 1) % Field::ALL.len(),
-                    (Some(i), true) => (i + Field::ALL.len() - 1) % Field::ALL.len(),
+                    (None, true) => fields.len() - 1,
+                    (Some(i), false) => (i + 1) % fields.len(),
+                    (Some(i), true) => (i + fields.len() - 1) % fields.len(),
                 };
-                let field = Field::ALL[next];
+                let field = fields[next];
                 menu.focused = Some(field);
                 if field.flag().is_some() {
                     menu.editing = Some((field, field.value(&session)));
@@ -719,6 +739,7 @@ mod tests {
                 "--browser-gain",
                 "12",
             ]),
+            shorts_director: Default::default(),
             layout: Default::default(),
             readers: Vec::new(),
             envelopes: Default::default(),
