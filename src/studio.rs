@@ -16,6 +16,7 @@ mod christmas;
 mod decor;
 pub(crate) use christmas::refresh_theme;
 pub(crate) use decor::refresh_signs;
+pub(crate) mod demo_set;
 mod desk;
 pub mod gestures;
 mod portrait;
@@ -895,6 +896,11 @@ pub fn setup(
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     (files, assets, mut art_materials, session): AvatarAssets,
 ) {
+    let demo_setup_preview = session
+        .as_ref()
+        .is_some_and(|s| s.options.demo_setup_preview);
+    let wide_studio =
+        demo_setup_preview || session.as_ref().is_some_and(|s| s.options.layered_avatars);
     let cartoon_assets = if files.as_ref().is_some_and(|f| f.has_glb()) {
         assets.as_deref()
     } else {
@@ -926,16 +932,27 @@ pub fn setup(
         None,
         &geometry.cube,
         &floor,
-        Transform::from_xyz(0.0, -0.06, 0.0).with_scale(Vec3::new(10.0, 0.1, 8.0)),
+        Transform::from_xyz(0.0, -0.06, 0.0).with_scale(if wide_studio {
+            Vec3::new(14.0, 0.1, 12.0)
+        } else {
+            Vec3::new(10.0, 0.1, 8.0)
+        }),
     );
     object(
         &mut commands,
         None,
         &geometry.cube,
         &navy,
-        Transform::from_xyz(0.0, 2.0, -1.8).with_scale(Vec3::new(10.0, 4.0, 0.1)),
+        Transform::from_xyz(0.0, if wide_studio { 2.75 } else { 2.0 }, -1.8).with_scale(
+            if wide_studio {
+                Vec3::new(14.0, 5.5, 0.1)
+            } else {
+                Vec3::new(10.0, 4.0, 0.1)
+            },
+        ),
     );
-    for column in -12..=12 {
+    let columns = if wide_studio { 23 } else { 12 };
+    for column in -columns..=columns {
         object(
             &mut commands,
             None,
@@ -953,13 +970,18 @@ pub fn setup(
             if side < 0.0 { &teal } else { &gold },
             Transform::from_xyz(side * 2.3, 1.9, -1.60).with_scale(Vec3::new(0.025, 2.5, 0.05)),
         );
-        object(
-            &mut commands,
-            None,
-            &geometry.cube,
-            &edge,
-            Transform::from_xyz(side * 0.76, 1.0, -0.29).with_scale(Vec3::new(0.64, 0.95, 0.13)),
-        );
+        if !demo_setup_preview {
+            let chair = object(
+                &mut commands,
+                None,
+                &geometry.cube,
+                &edge,
+                Transform::from_xyz(side * 0.76, 1.0, -0.29)
+                    .with_rotation(Quat::from_rotation_y(demo_set::chair_yaw(side)))
+                    .with_scale(Vec3::new(0.62, 0.95, 0.13)),
+            );
+            commands.entity(chair).insert(demo_set::TalkChair);
+        }
     }
     let tabletop = meshes.add(desk::tabletop());
     let apron = meshes.add(desk::apron());
@@ -985,61 +1007,63 @@ pub fn setup(
     let body_material = matte(&mut materials, Color::WHITE);
     let dark = matte(&mut materials, Color::srgb_u8(32, 21, 26));
     for index in 0..2 {
-        let palette = if index == 0 {
-            Palette {
-                skin: matte(&mut materials, body::skin_color(0)),
-                cartoon_skin: cartoon_assets
-                    .map(|_| matte(&mut materials, body::cartoon_skin_color(0))),
-                body: body_material.clone(),
-                hair: matte(&mut materials, Color::srgb_u8(18, 22, 23)),
-                streak: matte(&mut materials, Color::srgb_u8(30, 31, 30)),
-                lips: matte(&mut materials, Color::srgb_u8(143, 72, 59)),
-                crease: matte(&mut materials, Color::srgb_u8(113, 70, 48)),
-                iris: matte(&mut materials, Color::srgb_u8(50, 42, 25)),
-                white: white.clone(),
-                dark: dark.clone(),
-            }
-        } else {
-            Palette {
-                skin: matte(&mut materials, body::skin_color(1)),
-                cartoon_skin: cartoon_assets
-                    .map(|_| matte(&mut materials, body::cartoon_skin_color(1))),
-                body: body_material.clone(),
-                hair: matte(&mut materials, Color::srgb_u8(70, 53, 41)),
-                streak: matte(&mut materials, Color::srgb_u8(123, 106, 86)),
-                lips: matte(&mut materials, Color::srgb_u8(147, 94, 81)),
-                crease: matte(&mut materials, Color::srgb_u8(143, 106, 89)),
-                iris: matte(&mut materials, Color::srgb_u8(77, 66, 44)),
-                white: white.clone(),
-                dark: dark.clone(),
-            }
-        };
-        let host_root = host(
-            &mut commands,
-            &mut meshes,
-            &geometry,
-            &palette,
-            &mut bindposes,
-            index,
-            cartoon_assets,
-        );
-        if let (Some(config), Some(server), Some(art_materials)) = (
-            files.as_ref().and_then(|f| f.art.as_ref()),
-            assets.as_deref(),
-            art_materials.as_deref_mut(),
-        ) {
-            art::spawn_host(
+        if !demo_setup_preview {
+            let palette = if index == 0 {
+                Palette {
+                    skin: matte(&mut materials, body::skin_color(0)),
+                    cartoon_skin: cartoon_assets
+                        .map(|_| matte(&mut materials, body::cartoon_skin_color(0))),
+                    body: body_material.clone(),
+                    hair: matte(&mut materials, Color::srgb_u8(18, 22, 23)),
+                    streak: matte(&mut materials, Color::srgb_u8(30, 31, 30)),
+                    lips: matte(&mut materials, Color::srgb_u8(143, 72, 59)),
+                    crease: matte(&mut materials, Color::srgb_u8(113, 70, 48)),
+                    iris: matte(&mut materials, Color::srgb_u8(50, 42, 25)),
+                    white: white.clone(),
+                    dark: dark.clone(),
+                }
+            } else {
+                Palette {
+                    skin: matte(&mut materials, body::skin_color(1)),
+                    cartoon_skin: cartoon_assets
+                        .map(|_| matte(&mut materials, body::cartoon_skin_color(1))),
+                    body: body_material.clone(),
+                    hair: matte(&mut materials, Color::srgb_u8(70, 53, 41)),
+                    streak: matte(&mut materials, Color::srgb_u8(123, 106, 86)),
+                    lips: matte(&mut materials, Color::srgb_u8(147, 94, 81)),
+                    crease: matte(&mut materials, Color::srgb_u8(143, 106, 89)),
+                    iris: matte(&mut materials, Color::srgb_u8(77, 66, 44)),
+                    white: white.clone(),
+                    dark: dark.clone(),
+                }
+            };
+            let host_root = host(
                 &mut commands,
-                host_root,
-                index,
-                (
-                    config,
-                    session.as_ref().is_some_and(|s| s.options.layered_avatars),
-                ),
-                server,
                 &mut meshes,
-                art_materials,
+                &geometry,
+                &palette,
+                &mut bindposes,
+                index,
+                cartoon_assets,
             );
+            if let (Some(config), Some(server), Some(art_materials)) = (
+                files.as_ref().and_then(|f| f.art.as_ref()),
+                assets.as_deref(),
+                art_materials.as_deref_mut(),
+            ) {
+                art::spawn_host(
+                    &mut commands,
+                    host_root,
+                    index,
+                    (
+                        config,
+                        session.as_ref().is_some_and(|s| s.options.layered_avatars),
+                    ),
+                    server,
+                    (&mut meshes, art_materials),
+                    (&mut images, &mut materials),
+                );
+            }
         }
         let horizontal = if index == 0 { -0.76 } else { 0.76 };
         object(
@@ -1086,6 +1110,16 @@ pub fn setup(
     );
 
     christmas::setup(&mut commands, &geometry, &mut meshes, &mut materials);
+    if wide_studio {
+        demo_set::setup(
+            &mut commands,
+            &geometry,
+            &mut meshes,
+            &mut images,
+            &mut materials,
+            demo_setup_preview,
+        );
+    }
 
     commands.insert_resource(GlobalAmbientLight {
         color: Color::srgb_u8(186, 202, 223),
@@ -1128,7 +1162,7 @@ pub fn setup(
         },
         NoIndirectDrawing,
         Msaa::Sample4,
-        Transform::from_xyz(0.0, 2.32, 4.25).looking_at(Vec3::new(0.0, 1.64, 0.0), Vec3::Y),
+        Transform::from_xyz(0.0, 2.32, 3.85).looking_at(Vec3::new(0.0, 1.64, 0.0), Vec3::Y),
     ));
 }
 

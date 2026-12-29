@@ -134,6 +134,16 @@ fn broadcast_graphics(
             size: Vec2::new(0.60, 0.825),
             glowing: false,
         },
+        // A second fixed wall calendar is outside the tight Talk framing,
+        // but remains unobstructed when the foreground screen descends.
+        Sign {
+            name: "calendar-wide",
+            label: settings.calendar_lines().join("\n"),
+            image: settings.calendar_image(),
+            position: Vec3::new(-4.4, 3.35, -1.57),
+            size: Vec2::new(0.60, 0.825),
+            glowing: false,
+        },
         Sign {
             name: "credit",
             label: "Powered by Slofox".into(),
@@ -184,7 +194,7 @@ fn broadcast_graphics(
             "titles" => {
                 commands.entity(entity).insert(DynamicSign::Title(texture));
             }
-            "calendar" => {
+            "calendar" | "calendar-wide" => {
                 commands
                     .entity(entity)
                     .insert(DynamicSign::Calendar(texture));
@@ -508,6 +518,17 @@ mod tests {
             .world_mut()
             .resource_mut::<Assets<Image>>()
             .add(signs.calendar_image());
+        let calendar_wide = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(signs.calendar_image());
+        let calendar_wide_entity = app
+            .world_mut()
+            .spawn((
+                DynamicSign::Calendar(calendar_wide.clone()),
+                Name::new(signs.calendar_lines().join("\n")),
+            ))
+            .id();
         let original_title = app
             .world()
             .resource::<Assets<Image>>()
@@ -546,6 +567,17 @@ mod tests {
         let images = app.world().resource::<Assets<Image>>();
         assert_ne!(images.get(&title).unwrap().data, original_title);
         assert_ne!(images.get(&calendar).unwrap().data, original_calendar);
+        assert_eq!(
+            images.get(&calendar).unwrap().data,
+            images.get(&calendar_wide).unwrap().data
+        );
+        assert_eq!(
+            app.world()
+                .get::<Name>(calendar_wide_entity)
+                .unwrap()
+                .as_str(),
+            "JANUAR\nFreitag\n15\n2027"
+        );
         assert_eq!(
             app.world().get::<Name>(title_entity).unwrap().as_str(),
             "AI Talks with Jati & Oli\nNew episode"
@@ -588,12 +620,25 @@ mod tests {
                 "missing {expected}"
             );
         }
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|label| *label == "OKTOBER\nSamstag\n17\n2026")
+                .count(),
+            2
+        );
         let pieces: Vec<_> = world
             .query_filtered::<&Name, With<SetPiece>>()
             .iter(world)
             .map(|piece| piece.as_str())
             .collect();
-        for expected in ["bookshelf", "floor-plant", "desk-accessories", "calendar"] {
+        for expected in [
+            "bookshelf",
+            "floor-plant",
+            "desk-accessories",
+            "calendar",
+            "calendar-wide",
+        ] {
             assert!(pieces.contains(&expected));
         }
         assert_eq!(pieces.iter().filter(|name| **name == "picture").count(), 2);
@@ -617,7 +662,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(faces.len(), 5);
+        assert_eq!(faces.len(), 6);
         for (name, mesh, material, parent, transform) in faces {
             assert!(world.get::<SetPiece>(parent).is_some());
             let root = world.get::<Transform>(parent).unwrap();
@@ -629,12 +674,8 @@ mod tests {
                     panic!("missing sign vertices")
                 };
                 for (portrait, camera) in [
-                    (false, Vec3::new(0.0, 2.32, 4.25)),
-                    (false, Vec3::new(-2.3, 2.25, 3.7)),
-                    (false, Vec3::new(2.3, 2.25, 3.7)),
+                    (false, Vec3::new(0.0, 2.32, 3.85)),
                     (true, Vec3::new(0.0, 2.13, 2.2)),
-                    (true, Vec3::new(-1.25, 2.13, 2.2)),
-                    (true, Vec3::new(1.25, 2.13, 2.2)),
                 ] {
                     let target = Vec3::new(0.0, if portrait { 1.96 } else { 1.64 }, 0.0);
                     let view = Transform::from_translation(camera)
@@ -675,7 +716,7 @@ mod tests {
                 assert!(material.emissive.red > 1.0);
             }
         }
-        assert_eq!(world.resource::<Assets<Image>>().len(), 5);
+        assert_eq!(world.resource::<Assets<Image>>().len(), 6);
         for transform in world.query::<&Transform>().iter(world) {
             assert!(transform.translation.is_finite());
             assert!(transform.scale.is_finite());
