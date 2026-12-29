@@ -80,6 +80,22 @@ impl StudioSigns {
         canvas.image()
     }
 
+    /// Placeholder slide for checking the demonstration screen's physical size.
+    pub fn demo_preview_image() -> Image {
+        let mut canvas = Canvas::new(1600, 900, [25, 41, 52]);
+        canvas.rectangle(68, 64, 1464, 8, [64, 167, 160]);
+        canvas.text("DEMO", (800.0, 344.0), 146.0, 1380.0, [255, 240, 214]);
+        canvas.text(
+            "Screen content preview",
+            (800.0, 525.0),
+            62.0,
+            1380.0,
+            [216, 226, 225],
+        );
+        canvas.rectangle(614, 650, 372, 9, [221, 159, 82]);
+        canvas.image()
+    }
+
     pub fn calendar_image(&self) -> Image {
         let mut canvas = Canvas::new(512, 704, [255, 240, 214]);
         let red = [160, 46, 49];

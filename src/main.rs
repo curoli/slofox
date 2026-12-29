@@ -19,7 +19,7 @@ use bevy::{
 use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
 use slofox::{
     audio::{self, Capture, Envelope, Features, Reader, ShapeSource, SpeechPose},
-    config::{MouthMode, Options},
+    config::{MouthMode, Options, StudioLayout},
     formants::Formants,
     routing::{self, TabRouter},
 };
@@ -28,6 +28,7 @@ use studio::{AnimatedPart, ArmBounds, Host, PartKind, StudioCamera, UpperLipCont
 #[derive(Resource)]
 struct Session {
     options: Options,
+    layout: studio::demo_set::LayoutMotion,
     readers: Vec<Reader>,
     envelopes: [Envelope; 2],
     poses: [SpeechPose; 2],
@@ -35,13 +36,56 @@ struct Session {
     statuses: [String; 2],
     started: Instant,
     overlay: bool,
-    camera: usize,
-    auto_camera: bool,
     screenshot_taken: bool,
     managed_chat_ready: bool,
     active_formant_scales: [f32; 2],
     cartoon_status: studio::cartoon::Status,
     art_status: studio::cartoon::Status,
+}
+
+impl Session {
+    fn layout_available(&self) -> bool {
+        self.options.cartoon_art
+            && self.options.layered_avatars
+            && matches!(
+                self.art_status,
+                studio::cartoon::Status::Ready | studio::cartoon::Status::Loading
+            )
+            && !self.options.demo_setup_preview
+    }
+
+    fn layout_label(&self) -> &'static str {
+        if self.options.demo_setup_preview {
+            return "Demo preview";
+        }
+        if !self.layout_available() {
+            return "Talk (Demo unavailable)";
+        }
+        match (self.options.studio_layout, self.art_status) {
+            (StudioLayout::Talk, studio::cartoon::Status::Loading) => "Talk (loading artwork)",
+            (StudioLayout::Demo, studio::cartoon::Status::Loading) => "Demo (waiting for artwork)",
+            (StudioLayout::Talk, _) => "Talk",
+            (StudioLayout::Demo, _) => "Demo",
+        }
+    }
+
+    fn toggle_layout(&mut self) {
+        if self.layout_available() {
+            self.options.studio_layout = match self.options.studio_layout {
+                StudioLayout::Talk => StudioLayout::Demo,
+                StudioLayout::Demo => StudioLayout::Talk,
+            };
+            info!("Studio layout requested: {}", self.layout_label());
+        } else {
+            warn!(
+                "Studio layout switch unavailable: cartoon_art={}, layered_avatars={}, artwork={:?}, static_preview={}",
+                self.options.cartoon_art,
+                self.options.layered_avatars,
+                self.art_status,
+                self.options.demo_setup_preview
+            );
+        }
+    }
 }
 
 #[derive(Component)]
@@ -175,15 +219,14 @@ fn main() -> ExitCode {
     if options.cartoon_art && art_status == studio::cartoon::Status::Unavailable {
         eprintln!("Artwork avatars unavailable; using classic studio hosts.");
     }
-    let initial_camera = options.camera_angle.index();
     let present_mode = artwork_present_mode(options.cartoon_art);
     let session = Session {
         overlay: !options.clean,
-        auto_camera: options.auto_camera,
         active_formant_scales: [
             options.browser_formant_scale,
             options.microphone_formant_scale,
         ],
+        layout: studio::demo_set::LayoutMotion::default(),
         options,
         readers,
         envelopes: Default::default(),
@@ -191,7 +234,6 @@ fn main() -> ExitCode {
         levels: [0.0; 2],
         statuses: Default::default(),
         started: Instant::now(),
-        camera: initial_camera,
         screenshot_taken: false,
         managed_chat_ready: legacy,
         cartoon_status,
@@ -247,6 +289,7 @@ fn main() -> ExitCode {
                 )
                     .chain(),
                 (
+                    studio::demo_set::advance,
                     animate_hosts,
                     animate_parts,
                     studio::cartoon::animate,
@@ -254,6 +297,8 @@ fn main() -> ExitCode {
                     move_camera,
                     update_present_mode,
                     studio::art::update,
+                    studio::demo_set::update,
+                    studio::demo_set::update_screen,
                     overlay,
                     finish,
                 )
@@ -323,26 +368,23 @@ fn controls(
     menu: Res<settings::Menu>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    // F4 is a dedicated layout key, not text input. It must work even
+    // while the recording/settings menu is open or artwork is loading.
+    if keys.just_pressed(KeyCode::F4) {
+        session.toggle_layout();
+    }
     if menu.open || menu.recording_open {
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {
         exit.write(AppExit::Success);
     }
+    // Alternate key for keyboards whose F4 generates a media function.
+    if keys.just_pressed(KeyCode::KeyD) && !keys.just_pressed(KeyCode::F4) {
+        session.toggle_layout();
+    }
     if keys.just_pressed(KeyCode::KeyH) {
         session.overlay = !session.overlay;
-    }
-    if keys.just_pressed(KeyCode::KeyA) {
-        session.auto_camera = !session.auto_camera;
-    }
-    for (index, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
-        .into_iter()
-        .enumerate()
-    {
-        if keys.just_pressed(key) {
-            session.camera = index;
-            session.auto_camera = false;
-        }
     }
 }
 
@@ -450,6 +492,9 @@ fn animate_hosts(
             rotation
         };
         transform.translation.y = height;
+        let side = if host.index == 0 { -1.0 } else { 1.0 };
+        transform.translation.x =
+            side * (0.76 + (studio::demo_set::DEMO_HOST_X - 0.76) * session.layout.progress());
     }
 }
 
@@ -591,29 +636,32 @@ fn animate_parts(
 
 fn move_camera(
     time: Res<Time>,
-    mut session: ResMut<Session>,
+    session: Res<Session>,
     mut cameras: Query<&mut Transform, With<StudioCamera>>,
 ) {
-    if session.auto_camera {
-        session.camera = (time.elapsed_secs() / 14.0) as usize % 3;
-    }
-    let portrait = session.options.portrait_preview;
-    let target = if portrait {
-        Vec3::new(0.0, 1.96, 0.0)
+    // All layouts are now framed by the one centered camera.
+    let (talk_position, talk_target) = if session.options.portrait_preview {
+        (Vec3::new(0.0, 2.13, 2.20), Vec3::new(0.0, 1.96, 0.0))
     } else {
-        Vec3::new(0.0, 1.64, 0.0)
+        (Vec3::new(0.0, 2.32, 3.85), Vec3::new(0.0, 1.64, 0.0))
     };
-    let position = match (portrait, session.camera) {
-        (true, 1) => Vec3::new(-1.25, 2.13, 2.20),
-        (true, 2) => Vec3::new(1.25, 2.13, 2.20),
-        (true, _) => Vec3::new(0.0, 2.13, 2.20),
-        (false, 1) => Vec3::new(-2.3, 2.25, 3.7),
-        (false, 2) => Vec3::new(2.3, 2.25, 3.7),
-        _ => Vec3::new(0.0, 2.32, 4.25),
+    let t = if session.options.demo_setup_preview {
+        1.0
+    } else {
+        session.layout.progress()
     };
+    let f = studio::demo_set::framing(t);
+    let position = talk_position.lerp(Vec3::new(0.0, 2.15, 6.10), f);
+    let target = talk_target.lerp(Vec3::new(0.0, 1.60, 0.0), f);
     for mut transform in &mut cameras {
         let amount = 1.0 - (-time.delta_secs() * 1.3).exp();
-        transform.translation = transform.translation.lerp(position, amount);
+        // LayoutMotion is already eased; a second lag would let the chairs
+        // move out of frame before the camera catches up.
+        transform.translation = if t > 0.0 {
+            position
+        } else {
+            transform.translation.lerp(position, amount)
+        };
         transform.look_at(target, Vec3::Y);
     }
 }
@@ -634,10 +682,11 @@ fn overlay(
             Display::None
         };
         text.0 = format!(
-            "SLOFOX  /  TALK SHOW STUDIO                         {fps:.0} fps\n\
+            "SLOFOX  /  {}                         {fps:.0} fps\n\
              1  ChatGPT    RMS {:.3}    mouth {:3.0}%    {}\n\
              2  Microphone RMS {:.3}    mouth {:3.0}%    {}\n\
-             F2  settings    F3  recording    H  hide panel    1/2/3  camera    A  auto camera    Esc  quit",
+             F2  settings    F3  recording    F4 / D  Talk/Demo    H  hide panel    Esc  quit",
+            session.layout_label(),
             session.levels[0],
             session.poses[0].jaw_open * 100.0,
             session.statuses[0],
@@ -654,7 +703,9 @@ fn finish(mut commands: Commands, mut session: ResMut<Session>, mut exit: Messag
         && !session.screenshot_taken
         && !(session.options.cartoon_avatars
             && session.cartoon_status == studio::cartoon::Status::Loading)
-        && !(session.options.cartoon_art && session.art_status == studio::cartoon::Status::Loading)
+        && !(session.options.cartoon_art
+            && !session.options.demo_setup_preview
+            && session.art_status == studio::cartoon::Status::Loading)
     {
         if let Some(path) = &session.options.screenshot {
             commands

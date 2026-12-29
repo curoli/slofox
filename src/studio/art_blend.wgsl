@@ -82,7 +82,67 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         b = vec4(mix(b.rgb,talking_b,layer.y),b.a);
     }
     let blend = clamp(params.x, 0.0, 1.0);
-    if layer.x > 0.5 {
+    let separate_oli_head = layer.z > 0.5 && layer.w > 0.5 && layer.x > 0.5;
+    // Dedicated head images contain no shirt or neck. Assign the side
+    // hair to the rear layer so it cannot cover the articulated neck;
+    // the front face and rear hair use complementary masks.
+    var separated_alpha = 0.0;
+    if separate_oli_head && layer.w > 2.5 {
+        // Independent, premultiplied face/hair PNGs. Rear hair was
+        // extended *behind* the face, so no complementary label cut
+        // is necessary and neither image contains an old neck.
+        if layer.x != 1.0 && layer.x != 3.0 { discard; }
+        separated_alpha = mix(a.a,b.a,blend);
+        // Reconstruct a single lower contour where both central jaw
+        // guides exist. This does not touch the rear layer or the lips.
+        if layer.x == 3.0 {
+            let ma=textureSample(mask_from,from_sampler,in.uv);
+            let mb=textureSample(mask_to,to_sampler,in.uv_b);
+            if ma.b>0.30 && mb.b>0.30 && blend>0.0001 && blend<0.9999 {
+                let da=in.uv.y-ma.b;
+                let db=in.uv_b.y-mb.b;
+                let d=mix(da,db,blend);
+                let near=1.0-smoothstep(0.010,0.026,max(abs(da),abs(db)));
+                let edge_weight=near*smoothstep(0.0,0.25,4.0*blend*(1.0-blend));
+                let jaw=1.0-smoothstep(-0.0025,0.0025,d);
+                separated_alpha=mix(separated_alpha,min(jaw,max(a.a,b.a)),edge_weight);
+            }
+        }
+    } else if separate_oli_head {
+        if layer.x != 1.0 && layer.x != 3.0 { discard; }
+        // Interpolate coverage of each source independently. Selecting the
+        // label of one source for both samples cuts a hard step across the
+        // face/hair edge, especially on the chin and below the ear.
+        let ma = textureSample(mask_from,from_sampler,in.uv);
+        let mb = textureSample(mask_to,to_sampler,in.uv_b);
+        let fa = ma.g;
+        let fb = mb.g;
+        var total = mix(a.a,b.a,blend);
+        var face = mix(a.a*fa,b.a*fb,blend);
+        // Only the two authored central jaw guides contain blue data.
+        // Interpolate signed distances to that contour, not two alphas.
+        // The narrow correction is confined to the actual mandibular edge.
+        if ma.b > 0.30 && mb.b > 0.30 && blend > 0.0001 && blend < 0.9999 {
+            let da = in.uv.y-ma.b;
+            let db = in.uv_b.y-mb.b;
+            let d = mix(da,db,blend);
+            let near = 1.0-smoothstep(0.010,0.026,max(abs(da),abs(db)));
+            let edge_weight = near * smoothstep(0.0,0.25,4.0*blend*(1.0-blend));
+            let jaw = 1.0-smoothstep(-0.0025,0.0025,d);
+            let supported = min(jaw,max(a.a*fa,b.a*fb));
+            face = mix(face,supported,edge_weight);
+            let hair = mix(a.a*(1.0-fa),b.a*(1.0-fb),blend);
+            total = mix(total,face+hair*(1.0-face),edge_weight);
+        }
+        // Reconstruct source-over coverage: face + rear * (1-face)
+        // must equal the original head coverage. Two complementary
+        // translucent alphas alone create a visible transparent seam.
+        let rear = clamp((total-face)/max(1.0-face,0.00001),0.0,1.0);
+        separated_alpha = select(rear,face,layer.x==3.0);
+        a.a *= select(1.0-fa,fa,layer.x==3.0);
+        b.a *= select(1.0-fb,fb,layer.x==3.0);
+    }
+    if layer.x > 0.5 && !separate_oli_head {
         // Every layer sees the same partition at a given interpolated gaze;
         // it cannot draw a second copy of the other layer's pixels.
         let gaze_id = select(label(mask_from,in.uv),label(mask_to,in.uv_b),blend >= 0.5);
@@ -99,8 +159,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let interior = min(a.a, b.a);
     let color_blend = mix(blend, favored, params.z * conflict * interior);
     var mixed = mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), color_blend);
-    var alpha = mix(mixed.a, min(a.a, b.a), params.z * 0.95 * 4.0 * blend * (1.0 - blend));
-    if layer.x > 0.5 {
+    var alpha = select(mix(mixed.a, min(a.a, b.a), params.z * 0.95 * 4.0 * blend * (1.0 - blend)), separated_alpha, separate_oli_head);
+    if layer.x > 0.5 && !separate_oli_head {
         // Use the original frontal texture with its own registered UVs for
         // the anchored torso and arms. Blend through the neck into gaze art.
         let front = textureSample(front_image,front_sampler,in.color.rg);
@@ -111,11 +171,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         mixed = mix(vec4(front.rgb*front.a,front.a),mixed,head);
         alpha = mix(front.a,alpha,head);
     }
-    let opacity = clamp(params.y, 0.0, 1.0) * in.color.a;
+    // Jati continues to use the established layered seated rig. Oli's head
+    // has its own alpha, so no procedural collar or skin blending is needed.
+    let cutoff = vec2(0.39944,0.46325);
+    let keep_head = select(1.0-layer.z*smoothstep(cutoff.x,cutoff.y,in.color.g), 1.0, separate_oli_head);
+    let opacity = clamp(params.y, 0.0, 1.0) * in.color.a * keep_head;
     var rgb = mixed.rgb / max(mixed.a, 0.00001);
-    if layer.w < 0.5 && layer.x > 0.5 {
-        // Match the approved olive Jati skin in the shared host logo.
-        // RGB only: source art, alpha, mouth/arm and gaze geometry stay intact.
+    if layer.z > 0.5 && layer.w < 0.5 && layer.x > 0.5 {
+        // Grade the very same animated Jati face, matching the warmer
+        // seated body. This touches neither transparency nor geometry.
         let srgb = pow(max(rgb, vec3(0.0)), vec3(1.0/2.2));
         let warm = smoothstep(0.045,0.115,srgb.r-srgb.g)
             * smoothstep(0.025,0.085,srgb.g-srgb.b)

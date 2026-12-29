@@ -39,19 +39,21 @@ pub(crate) enum Field {
     AudioDiagnostics,
     Fps,
     MouthMode,
-    AutoCamera,
     Portrait,
+    StudioLayout,
+    DemoScreen,
     Christmas,
     Cartoon,
     ArtCartoon,
     Diagnostics,
-    Camera,
 }
 
 impl Field {
     const ALL: [Self; 20] = [
         Self::Subtitle,
         Self::Date,
+        Self::StudioLayout,
+        Self::DemoScreen,
         Self::Christmas,
         Self::Cartoon,
         Self::ArtCartoon,
@@ -66,8 +68,6 @@ impl Field {
         Self::AudioDiagnostics,
         Self::Fps,
         Self::MouthMode,
-        Self::Camera,
-        Self::AutoCamera,
         Self::Portrait,
         Self::Diagnostics,
     ];
@@ -86,18 +86,19 @@ impl Field {
             Self::AudioDiagnostics => "Terminal diagnostics (next Prepare)",
             Self::Fps => "Frame rate target (fps)",
             Self::MouthMode => "Mouth animation",
-            Self::AutoCamera => "Automatic camera",
             Self::Portrait => "Portrait framing",
+            Self::StudioLayout => "Studio layout (F4)",
+            Self::DemoScreen => "Demo monitor image (PNG path)",
             Self::Christmas => "Christmas decorations",
             Self::Cartoon => "Cartoon 3D model (prototype)",
             Self::ArtCartoon => "Cartoon artwork (2.5D)",
             Self::Diagnostics => "Diagnostic overlay",
-            Self::Camera => "Camera angle",
         }
     }
     fn flag(self) -> Option<&'static str> {
         Some(match self {
             Self::Subtitle => "--subtitle",
+            Self::DemoScreen => "--demo-screen",
             Self::Date => "--calendar-date",
             Self::ChatGain => "--browser-gain",
             Self::MicGain => "--microphone-gain",
@@ -115,6 +116,11 @@ impl Field {
         let options = &session.options;
         match self {
             Self::Subtitle => options.subtitle.clone(),
+            Self::DemoScreen => options
+                .demo_screen
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             Self::Date => options
                 .calendar_date
                 .map(|d| d.to_string())
@@ -137,9 +143,8 @@ impl Field {
                 MouthMode::Volume => "Volume",
             }
             .into(),
-            Self::Camera => ["Front", "Left", "Right"][session.camera].into(),
-            Self::AutoCamera => on_off(session.auto_camera),
             Self::Portrait => on_off(options.portrait_preview),
+            Self::StudioLayout => session.layout_label().into(),
             Self::Christmas => on_off(options.christmas),
             Self::Cartoon => match session.cartoon_status {
                 crate::studio::cartoon::Status::Unavailable => "Models not installed".into(),
@@ -158,7 +163,9 @@ impl Field {
     }
     fn parse(self, value: &str) -> Result<Options, String> {
         let flag = self.flag().ok_or("Not a text setting")?;
-        if matches!(self, Self::Date | Self::MicThreshold) && value.trim().is_empty() {
+        if matches!(self, Self::Date | Self::MicThreshold | Self::DemoScreen)
+            && value.trim().is_empty()
+        {
             return Ok(Options::parse_from(["slofox"]));
         }
         let value = if self == Self::Subtitle {
@@ -195,6 +202,12 @@ impl Field {
                     .calendar_date
                     .unwrap_or_else(|| chrono::Local::now().date_naive());
             }
+            Self::DemoScreen => {
+                if let Some(path) = &parsed.demo_screen {
+                    crate::studio::demo_set::read_screen(path)?;
+                }
+                options.demo_screen = parsed.demo_screen;
+            }
             Self::ChatGain => options.browser_gain = parsed.browser_gain,
             Self::MicGain => options.microphone_gain = parsed.microphone_gain,
             Self::Threshold => options.threshold = parsed.threshold,
@@ -226,14 +239,13 @@ impl Field {
                     MouthMode::Volume => MouthMode::Formants,
                 }
             }
-            Self::Camera => {
-                session.camera = (session.camera + 1) % 3;
-                session.auto_camera = false;
-            }
-            Self::AutoCamera => session.auto_camera = !session.auto_camera,
             Self::Portrait => session.options.portrait_preview = !session.options.portrait_preview,
+            Self::StudioLayout => session.toggle_layout(),
             Self::Christmas => session.options.christmas = !session.options.christmas,
             Self::Cartoon => {
+                if session.layout.progress() > 0.0 {
+                    return;
+                }
                 if session.cartoon_status == crate::studio::cartoon::Status::Ready {
                     session.options.cartoon_avatars = !session.options.cartoon_avatars;
                     if session.options.cartoon_avatars {
@@ -242,6 +254,9 @@ impl Field {
                 }
             }
             Self::ArtCartoon => {
+                if session.layout.progress() > 0.0 {
+                    return;
+                }
                 if session.art_status == crate::studio::cartoon::Status::Ready {
                     session.options.cartoon_art = !session.options.cartoon_art;
                     if session.options.cartoon_art {
@@ -428,12 +443,11 @@ pub(crate) fn interact(
         }
         if save_tuning.is_some() {
             if apply_edit(&mut menu, &mut session, &mut signs) {
-                menu.error =
-                    crate::tuning::save(&session.options, session.auto_camera, session.overlay)
-                        .map_or_else(
-                            |e| e,
-                            |_| "Tuning saved locally (no titles or devices).".into(),
-                        );
+                menu.error = crate::tuning::save(&session.options, false, session.overlay)
+                    .map_or_else(
+                        |e| e,
+                        |_| "Tuning saved locally (no titles or devices).".into(),
+                    );
             }
             continue;
         }
@@ -705,6 +719,7 @@ mod tests {
                 "--browser-gain",
                 "12",
             ]),
+            layout: Default::default(),
             readers: Vec::new(),
             envelopes: Default::default(),
             poses: Default::default(),
@@ -712,14 +727,71 @@ mod tests {
             statuses: Default::default(),
             started: std::time::Instant::now(),
             overlay: false,
-            camera: 0,
-            auto_camera: false,
             screenshot_taken: false,
             managed_chat_ready: false,
             active_formant_scales: [1.0; 2],
             cartoon_status: Default::default(),
             art_status: Default::default(),
         }
+    }
+
+    #[test]
+    fn layout_shortcut_works_with_open_menus_and_records_pending_request() {
+        use crate::studio::cartoon::Status;
+        use slofox::config::StudioLayout;
+        let mut session = demo_session();
+        session.options = Options::parse_from(["slofox", "--demo"]);
+        session.art_status = Status::Loading;
+        let mut app = App::new();
+        app.insert_resource(session)
+            .init_resource::<Menu>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, crate::controls);
+        app.world_mut().resource_mut::<Menu>().open = true;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::F4);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Session>().options.studio_layout,
+            StudioLayout::Demo
+        );
+        assert_eq!(
+            app.world().resource::<Session>().layout_label(),
+            "Demo (waiting for artwork)"
+        );
+        app.world_mut().resource_mut::<Menu>().open = false;
+        app.world_mut().resource_mut::<Menu>().recording_open = true;
+        app.world_mut().resource_mut::<Session>().art_status = Status::Ready;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::F4);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Session>().options.studio_layout,
+            StudioLayout::Talk
+        );
+        app.world_mut().resource_mut::<Menu>().recording_open = false;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Session>().options.studio_layout,
+            StudioLayout::Demo
+        );
+        // F2 provides the same action, independent of keyboard mapping.
+        Field::StudioLayout.toggle(&mut app.world_mut().resource_mut::<Session>());
+        assert_eq!(
+            app.world().resource::<Session>().options.studio_layout,
+            StudioLayout::Talk
+        );
     }
 
     #[test]

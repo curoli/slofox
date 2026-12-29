@@ -4,7 +4,7 @@ A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
 Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
 OBS records the app window and the two audio channels.
 
-![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-28-olive-branding.png)
+![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-29-separated-head.png)
 
 ## Cartoon avatars (default bundled artwork and optional local 3D models)
 
@@ -31,7 +31,7 @@ switch the appearance. Missing/invalid models leave the original avatars visible
 The setting is session-local and can also be requested at startup:
 
 ```sh
-slofox --demo --clean --cartoon-avatars --portrait-preview --camera-angle left
+slofox --demo --clean --cartoon-avatars --portrait-preview
 ```
 
 This prototype uses the existing procedural upper-body rig; head assets are
@@ -40,9 +40,9 @@ The experimental GLB files and original reference photographs are not included.
 
 ### Artwork-based 2.5D default
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-28-olive-branding.png)
+![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-29-separated-head.png)
 
-![Portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-28-olive-branding.png)
+![Portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-29-separated-head.png)
 
 The default artwork mode retains the 3D studio and audio pipeline, but uses
 bundled layered illustrated characters instead of the procedural bodies. For optional
@@ -156,7 +156,8 @@ gaze morph artifacts can still occur.
 Use `slofox --demo` to try synthetic conversation without
 opening audio devices; `--demo-gaze 1 --demo-gesture 0|1|2` holds frontal gaze
 and resting, image-left, or image-right arm gesture respectively. Combine
-with `--demo-overlap` for concurrent mouth and gesture animation, or use
+with `--demo-overlap` for concurrent mouth and gesture animation (legacy
+body rig; currently hidden by the unified seated body), or use
 `--demo-jaw 0.85` to hold both mouths open for a reproducible visual check.
 Regenerate the authored label maps and garment underpaint with `python3 scripts/trace-cartoon-layers.py`
 and lip-only alpha textures plus neutral-mouth patches with
@@ -164,9 +165,9 @@ and lip-only alpha textures plus neutral-mouth patches with
 The layered rig uses only the bundled artwork and does not apply masks
 to external models.
 
-![Layered avatars with hands resting on the tabletop](docs/studio-preview-2026-12-28-olive-branding.png)
+![Layered avatars seated behind the tabletop](docs/studio-preview-2026-12-29-separated-head.png)
 
-![Layered avatars with a wide mouth opening and stationary upper lip](docs/portrait-preview-2026-12-28-olive-branding.png)
+![Layered avatars with a wide mouth opening and stationary upper lip](docs/portrait-jaw-preview-2026-12-29-separated-head.png)
 
 ## Prototype
 
@@ -259,8 +260,8 @@ artwork with `python3 scripts/build-host-logo.py` (requires Inkscape, Pillow and
   reach the tabletop.
   Both hosts sit higher, with the desk at navel height and their upper arms
   hanging down into a relaxed, bent-elbow posture.
-- A shared desk, studio lighting, microphones and three smoothly changing
-  camera angles. Rendering starts at 1280 × 720 with a 30 fps target.
+- A shared desk, studio lighting, microphones and one fixed frontal
+  camera. Rendering starts at 1280 × 720 with a 30 fps target.
   The rounded tabletop and inset apron are closed meshes, avoiding overlapping
   coplanar cube/cylinder surfaces and flickering at the front seam.
 - A diagnostic overlay showing both audio levels and capture status, which can
@@ -306,7 +307,7 @@ For a close comparison without audio capture:
 cargo run --locked -- --demo --clean --portrait-preview
 ```
 
-![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-28-olive-branding.png)
+![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-29-separated-head.png)
 
 Set the wall subtitle and calendar date with startup options, for example:
 
@@ -343,7 +344,7 @@ For recording, use an optimized build:
 
 ```sh
 cargo build --release --locked -j 2
-./target/release/slofox --demo --clean --auto-camera
+./target/release/slofox --demo --clean
 ```
 
 Wayland libraries are loaded dynamically, so Wayland development packages are
@@ -462,17 +463,48 @@ Slofox starts two `pw-record` subprocesses and reads raw mono float audio at
 selection is done at startup; after unplugging a device or restarting PipeWire,
 restart the app. Capture failures appear in diagnostics and the terminal.
 
+## Talk and Demo studio layouts
+
+![Demo layout, showing a Xieqi example move on the screen](docs/demo-layout-preview-2026-12-29-separated-head.png)
+
+Press **F4** or **D** (or **F2 → Studio layout**) to change between Talk and Demo.
+The single frontal camera widens first; the inward-facing office chairs and
+full-length hosts slide outward with their feet at floor level. Two fixed wall
+calendars show the same date, keeping at least one visible as the large foreground
+16:9 monitor descends without covering the hosts. Returning to Talk reverses
+this sequence. Both hosts keep their existing live
+gaze, blink, jaw and lip animation; their seated hands rest on their thighs.
+Both layouts now draw the same full-length seated body and the same inward-turned
+office chair; there is no body/arm-pose replacement during the transition. The
+source paintings remain byte-for-byte unchanged. Jati receives a skin-selective
+olive color grade at render time without changing alpha or geometry. The existing
+animated head is shared between the two layouts. Hands now rest on the thighs in
+both layouts; tabletop hand gestures are not yet transferred to the shared seated body.
+
+Load a PNG (up to 4096 × 4096, 25 MB) using **F2 → Demo monitor image**
+or `--demo-screen /path/to/image.png`. The monitor fits its aspect ratio.
+Clear the field to restore the default demo sign. This is local still-image
+display, not yet live desktop or window capture.
+
+```sh
+cargo run --locked -- --studio-layout demo --demo-screen /path/to/image.png
+cargo run --locked -- --demo --studio-layout demo --clean
+```
+
+The layout is independent of audio capture and `--demo`: F3 prepares the
+usual two audio streams, and synthetic QA never opens audio devices. The
+older `--demo --demo-setup-preview` remains a static reference;
+alternate camera flags are silently accepted for compatibility, but no
+longer select a different camera. Demo uses the bundled layered artwork.
+
 ## Controls and tuning
 
 | Key | Action |
 | --- | --- |
 | F2 | Open/close the settings menu |
 | F3 | Open/close recording setup |
+| F4 / D | Switch Talk/Demo studio layout (F4 works over menus) |
 | H | Show/hide the diagnostic overlay |
-| 1 | Front camera |
-| 2 | Camera from the left |
-| 3 | Camera from the right |
-| A | Enable/disable automatic camera changes every 14 seconds |
 | Esc | Cancel the active menu edit, close settings, or quit when settings are closed |
 
 Press **F2** to open the settings menu, including while using `--clean`.
@@ -481,7 +513,7 @@ type a replacement and press **Enter** or **Apply edit**. Use **Tab** /
 **Shift+Tab** to move between values and **Enter** to operate toggles. An empty date uses
 today's local date; an empty subtitle hides the subtitle. Invalid entries are
 not applied: the menu uses the same validation as the command line.
-Click the camera, mouth mode, auto-camera, portrait or diagnostics toggle to
+Click the mouth mode, portrait framing or diagnostics toggle to
 change it immediately. In a smaller window, scroll the menu with the mouse
 wheel to reach the action buttons, or enlarge the window. Close the menu before recording: it is drawn on the
 studio window and is hidden by default. **Escape** cancels a pending edit;

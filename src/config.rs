@@ -22,6 +22,13 @@ impl CameraAngle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum StudioLayout {
+    #[default]
+    Talk,
+    Demo,
+}
+
 #[derive(Parser, Debug, Clone)]
 #[command(version, about = "Two audio-driven 3D talk show hosts for OBS")]
 pub struct Options {
@@ -31,6 +38,20 @@ pub struct Options {
     pub calendar_date: Option<chrono::NaiveDate>,
     #[arg(long, help = "Animate synthetic conversation without recording audio")]
     pub demo: bool,
+    #[arg(
+        long,
+        requires = "demo",
+        help = "Static concept preview of the demonstration set, without audio capture"
+    )]
+    pub demo_setup_preview: bool,
+    #[arg(long, value_enum, default_value_t = StudioLayout::Talk, help = "Start in Talk or Demo studio arrangement (F4 switches; independent of synthetic --demo)")]
+    pub studio_layout: StudioLayout,
+    #[arg(
+        long,
+        value_name = "IMAGE",
+        help = "Local PNG displayed on the demo monitor"
+    )]
+    pub demo_screen: Option<std::path::PathBuf>,
     #[arg(
         long,
         requires = "demo",
@@ -132,14 +153,9 @@ pub struct Options {
     pub microphone_delay_ms: u64,
     #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(15..=120))]
     pub fps: u64,
-    #[arg(long, help = "Cycle slowly through three studio camera positions")]
+    #[arg(long, hide = true)]
     pub auto_camera: bool,
-    #[arg(
-        long,
-        value_enum,
-        default_value = "front",
-        help = "Initial studio camera angle"
-    )]
+    #[arg(long, value_enum, default_value = "front", hide = true)]
     pub camera_angle: CameraAngle,
     #[arg(
         long,
@@ -438,6 +454,12 @@ mod tests {
         );
     }
 
+    #[test]
+    fn demo_setup_preview_requires_no_audio_demo_mode() {
+        assert!(Options::try_parse_from(["slofox", "--demo-setup-preview"]).is_err());
+        let opts = Options::try_parse_from(["slofox", "--demo", "--demo-setup-preview"]).unwrap();
+        assert!(opts.demo && opts.demo_setup_preview);
+    }
     #[test]
     fn portrait_preview_is_opt_in() {
         assert!(
