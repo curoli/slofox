@@ -472,6 +472,12 @@ additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
 `--shorts` (720 × 1280, 9:16). Use `--shorts-width 540` for a laptop-sized
 540 × 960 window. Close and restart Slofox to change aspect ratio; F4 / D
 switches Talk and Demo within the current aspect ratio, not Classic/Shorts.
+Use **F6 / +** to enlarge the window or **F5 / -** to reduce it while keeping
+the exact aspect ratio (normally 45 × 80 pixel steps in Shorts, 80 × 45 in
+Classic). The sizes are bounded by the current monitor when reported, with
+room reserved for decorations; Classic also retains ordinary free resizing.
+The function keys work with menus open; + and - are available for text edits
+in menus. Size changes are session-local and do not alter OBS settings.
 Desktop launchers can provide one entry per mode. Stop recording before
 changing aspect ratio and use the matching OBS canvas. The two modes share the
 same speech, gaze, blink and lip animations; Shorts has new static standing
@@ -550,6 +556,8 @@ longer select a different camera. Demo uses the bundled layered artwork.
 | F2 | Open/close the settings menu |
 | F3 | Open/close recording setup |
 | F4 / D | Switch Talk/Demo studio layout (F4 works over menus) |
+| F5 / - | Make the studio window smaller without changing its aspect ratio |
+| F6 / + | Make the studio window larger without changing its aspect ratio |
 | H | Show/hide the diagnostic overlay |
 | Esc | Cancel the active menu edit, close settings, or quit when settings are closed |
 

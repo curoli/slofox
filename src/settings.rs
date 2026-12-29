@@ -328,6 +328,7 @@ fn text_label(value: &str, size: f32) -> impl Bundle {
 pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
     let shorts = session.options.shorts;
     let narrow = shorts && session.options.shorts_width <= 420;
+    use crate::window_size::PortraitHeight;
     let height = |classic| if shorts { Val::Auto } else { px(classic) };
     let min_height = |shorts_size| if shorts { px(shorts_size) } else { Val::Auto };
     let fs = |classic: f32| {
@@ -365,23 +366,20 @@ pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
             BackgroundColor(Color::srgb_u8(30, 45, 59)),
         )).with_children(|panel| {
             panel.spawn((text_label("SLOFOX SETTINGS", fs(23.0)), wrap(), Node { height: height(32), min_height: min_height(30), flex_shrink: 0.0, ..default() }));
-            panel.spawn((text_label("Click or use Tab. Enter applies/toggles; Escape cancels; wheel scrolls.", fs(13.0)), wrap(), Node { height: if shorts { px(if narrow { 38 } else { 34 }) } else { px(24) }, flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Click or use Tab. Enter applies/toggles; Escape cancels; wheel scrolls.", fs(13.0)), wrap(), PortraitHeight::height(34.0, 38.0), Node { height: if shorts { px(if narrow { 38 } else { 34 }) } else { px(24) }, flex_shrink: 0.0, ..default() }));
             for field in Field::ALL.into_iter().filter(|f| f.visible(session.options.shorts)) {
                 // In a narrow portrait, reserve enough height for wrapped
                 // labels and paths. A fixed Classic-height row cannot
                 // contain a three-line label; the menu already scrolls.
-                let row_height = if shorts {
-                    if matches!(field, Field::Subtitle | Field::DemoScreen) {
-                        if narrow { 112.0 } else { 70.0 }
-                    } else if narrow { 54.0 } else { 38.0 }
-                } else { 28.0 };
-                panel.spawn(Node {
+                let (wide_height, narrow_height) = if matches!(field, Field::Subtitle | Field::DemoScreen) { (70.0, 112.0) } else { (38.0, 54.0) };
+                let row_height = if !shorts { 28.0 } else if narrow { narrow_height } else { wide_height };
+                panel.spawn((PortraitHeight::height(wide_height, narrow_height), Node {
                     display: Display::Flex, height: px(row_height), flex_shrink: 0.0,
                     align_items: AlignItems::Center, column_gap: px(8),
                     ..default()
-                }).with_children(|row| {
+                })).with_children(|row| {
                     row.spawn((text_label(field.label(), fs(15.0)), wrap(), Node { width: percent(if shorts { 43 } else { 40 }), height: if shorts { Val::Auto } else { px(23) }, min_height: min_height(23), flex_shrink: 0.0, ..default() }));
-                    row.spawn((field, Button, Node {
+                    row.spawn((field, Button, PortraitHeight::height(wide_height-4.0, narrow_height-4.0), Node {
                         flex_grow: 1.0, min_width: px(0), height: if shorts { px(row_height-4.0) } else { px(24) },
                         ..button_style()
                     }, BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|button| {
@@ -393,8 +391,8 @@ pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
                     });
                 });
             }
-            panel.spawn((Status, text_label("", fs(13.0)), wrap(), Node { height: if shorts { px(if narrow { 54 } else { 36 }) } else { px(23) }, flex_shrink: 0.0, ..default() }));
-            panel.spawn((text_label("Formant scales and terminal diagnostics apply on the next Prepare. F3 opens recording setup.", fs(13.0)), wrap(), Node { height: if shorts { px(if narrow { 60 } else { 42 }) } else { px(24) }, flex_shrink: 0.0, ..default() }));
+            panel.spawn((Status, text_label("", fs(13.0)), wrap(), PortraitHeight::height(36.0, 54.0), Node { height: if shorts { px(if narrow { 54 } else { 36 }) } else { px(23) }, flex_shrink: 0.0, ..default() }));
+            panel.spawn((text_label("Formant scales and terminal diagnostics apply on the next Prepare. F3 opens recording setup.", fs(13.0)), wrap(), PortraitHeight::height(42.0, 60.0), Node { height: if shorts { px(if narrow { 60 } else { 42 }) } else { px(24) }, flex_shrink: 0.0, ..default() }));
             panel.spawn(Node { column_gap: px(10), row_gap: if shorts { px(6) } else { px(0) }, height: height(32), min_height: min_height(32), flex_wrap: if shorts { FlexWrap::Wrap } else { FlexWrap::NoWrap }, flex_shrink: 0.0, ..default() }).with_children(|row| {
                 row.spawn((Save, Button, button_style(), BackgroundColor(Color::srgb_u8(38, 101, 84)))).with_children(|b| { b.spawn(text_label("Apply edit", fs(15.0))); });
                 row.spawn((SaveTuning, Button, button_style(), BackgroundColor(Color::srgb_u8(48, 69, 86)))).with_children(|b| { b.spawn(text_label("Save tuning", fs(15.0))); });
