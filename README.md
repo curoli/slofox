@@ -482,8 +482,9 @@ Desktop launchers can provide one entry per mode. Stop recording before
 changing aspect ratio and use the matching OBS canvas. The two modes share the
 same speech, gaze, blink and lip animations; Shorts has new static standing
 body art with separate inward arms ready for future gesture effects. The Shorts
-background is a shared, embedded moonlit ballroom illustration (original AI-generated PNG) with a tall arched window
-and parquet floor, unchanged between Talk, single-speaker views and Demo.
+background is a shared, embedded moonlit ballroom illustration (original
+AI-generated PNG) with a tall arched window and parquet floor, unchanged
+between Talk, single-speaker views and Demo.
 
 - Talk starts in the full-length two-host view. After around 0.65 seconds
   of sole-speaker activity, it cuts to that speaker's close-up. While the

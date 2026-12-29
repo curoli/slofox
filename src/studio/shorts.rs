@@ -585,9 +585,9 @@ mod tests {
         assert!(BALLROOM_HEIGHT >= height);
         assert_eq!(BALLROOM_CENTER_Y, HEIGHTS[1] * 0.5);
         for gap in [0.0, 0.06, 0.30] {
-            for i in 0..2 {
+            for (i, &host_height) in HEIGHTS.iter().enumerate() {
                 let x = host_x(i, gap) - if i == 0 { 0.045 } else { 0.015 };
-                let y = HEIGHTS[i] - 0.56;
+                let y = host_height - 0.56;
                 let half_height = 1.22 * 0.5;
                 assert!(x.abs() + half_height * aspect <= BALLROOM_WIDTH * 0.5);
                 assert!((y - BALLROOM_CENTER_Y).abs() + half_height <= BALLROOM_HEIGHT * 0.5);
