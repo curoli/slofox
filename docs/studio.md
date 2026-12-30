@@ -31,8 +31,29 @@ the distance in Talk, default 0.06.
 
 Load a local PNG (up to 4096 × 4096 and 25 MB) using **F2 → Demo monitor image**
 or `--demo-screen /path/to/image.png`. The image is fitted without stretching;
-clear the field to restore the default sign. This is still-image display, not
-live screen sharing. F4/D changes Talk/Demo; the recording session is independent.
+clear the field to restore the default sign.
+
+For a **live application window**, use **F2 → Demo live window → Choose window**
+and select one application in your desktop's screen-sharing dialog. Close F2
+and switch to Demo with F4/D. The chosen window appears in both layouts, fitted
+without stretching. This is video-only (up to 1920 × 1080 and 30 fps); the
+existing voice recording stays independent. The share remains active if you
+temporarily return to Talk. Open F2 and click **Sharing (click to stop)** to
+release it, or stop sharing in the desktop indicator. The PNG/default sign
+returns on cancellation, disconnection or Stop. Editing the PNG path also stops
+the share. No window is captured at startup; consent is not remembered, no
+screen frames are saved, and closing Slofox ends its capture.
+
+On Debian, this optional feature uses the system Python GObject bindings,
+GStreamer and a desktop ScreenCast portal:
+
+```sh
+sudo apt install python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-pipewire gstreamer1.0-plugins-base
+```
+
+A compatible Wayland desktop portal (such as GNOME or KDE) must support window
+selection. If unavailable, PNG display still works. To prevent a feedback loop,
+select the application you want to demonstrate, not Slofox or OBS.
 
 ```sh
 slofox --studio-layout demo --demo-screen /path/to/image.png

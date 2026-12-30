@@ -44,6 +44,7 @@ pub(crate) enum Field {
     StudioLayout,
     ShortsGap,
     DemoScreen,
+    LiveWindow,
     Christmas,
     Cartoon,
     ArtCartoon,
@@ -51,13 +52,14 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 22] = [
+    const ALL: [Self; 23] = [
         Self::Subtitle,
         Self::Date,
         Self::Time,
         Self::StudioLayout,
         Self::ShortsGap,
         Self::DemoScreen,
+        Self::LiveWindow,
         Self::Christmas,
         Self::Cartoon,
         Self::ArtCartoon,
@@ -105,6 +107,7 @@ impl Field {
             Self::StudioLayout => "Studio layout (F4)",
             Self::ShortsGap => "Shorts host gap (0-0.30)",
             Self::DemoScreen => "Demo monitor image (PNG path)",
+            Self::LiveWindow => "Demo live window",
             Self::Christmas => "Christmas decorations",
             Self::Cartoon => "Cartoon 3D model (prototype)",
             Self::ArtCartoon => "Cartoon artwork (2.5D)",
@@ -134,6 +137,7 @@ impl Field {
         let options = &session.options;
         match self {
             Self::Subtitle => options.subtitle.clone(),
+            Self::LiveWindow => session.live_window.label(),
             Self::DemoScreen => options
                 .demo_screen
                 .as_ref()
@@ -243,7 +247,10 @@ impl Field {
                 if let Some(path) = &parsed.demo_screen {
                     crate::studio::demo_set::read_screen(path)?;
                 }
-                options.demo_screen = parsed.demo_screen;
+                if options.demo_screen != parsed.demo_screen {
+                    options.demo_screen = parsed.demo_screen;
+                    session.live_window.stop();
+                }
             }
             Self::ShortsGap => options.shorts_gap = parsed.shorts_gap,
             Self::ChatGain => options.browser_gain = parsed.browser_gain,
@@ -279,6 +286,11 @@ impl Field {
             }
             Self::Portrait => session.options.portrait_preview = !session.options.portrait_preview,
             Self::StudioLayout => session.toggle_layout(),
+            Self::LiveWindow => {
+                if !session.options.demo_setup_preview {
+                    session.live_window.toggle();
+                }
+            }
             Self::Christmas => session.options.christmas = !session.options.christmas,
             Self::Cartoon => {
                 if session.options.shorts || session.layout.progress() > 0.0 {
@@ -393,7 +405,7 @@ pub(crate) fn setup(mut commands: Commands, session: Res<Session>) {
                 // In a narrow portrait, reserve enough height for wrapped
                 // labels and paths. A fixed Classic-height row cannot
                 // contain a three-line label; the menu already scrolls.
-                let (wide_height, narrow_height) = if matches!(field, Field::Subtitle | Field::DemoScreen) { (70.0, 112.0) } else { (38.0, 54.0) };
+                let (wide_height, narrow_height) = if matches!(field, Field::Subtitle | Field::DemoScreen | Field::LiveWindow) { (70.0, 112.0) } else { (38.0, 54.0) };
                 let row_height = if !shorts { 28.0 } else if narrow { narrow_height } else { wide_height };
                 panel.spawn((PortraitHeight::height(wide_height, narrow_height), Node {
                     display: Display::Flex, height: px(row_height), flex_shrink: 0.0,
@@ -809,6 +821,7 @@ mod tests {
                 "--browser-gain",
                 "12",
             ]),
+            live_window: Default::default(),
             shorts_director: Default::default(),
             layout: Default::default(),
             readers: Vec::new(),

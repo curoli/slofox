@@ -76,3 +76,14 @@ Classic and 720 × 1280 Shorts. The two Christmas previews were rendered with
 [Bevy](https://bevy.org/) · [PipeWire loopback](https://docs.pipewire.org/page_module_loopback.html)
 · [PipeWire pw-record](https://docs.pipewire.org/page_man_pw-cat_1.html)
 · [OBS window capture](https://obsproject.com/kb/window-capture-sources)
+
+
+## Optional live-window helper tests
+
+On Linux with the optional GStreamer/Python GI packages from the studio guide,
+run `/usr/bin/python3 -B tests/live-window-helper.py -v`. The tests negotiate
+synthetic animated video in several aspect ratios and exercise cancellation on
+a private mock D-Bus portal. No desktop content or audio is captured. For real
+desktop acceptance, open F2, select a harmless application window, verify moving
+content in Classic and Shorts, switch to Talk and back, and stop sharing. Check
+that the default or selected PNG returns and that OBS audio is unaffected.

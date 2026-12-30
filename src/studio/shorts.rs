@@ -610,8 +610,7 @@ pub(crate) fn update_screen(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut panels: Query<&mut Node, (With<DemoPanel>, Without<DemoImage>)>,
     mut content: Query<(&mut ImageNode, &mut Node), With<DemoImage>>,
-    mut images: ResMut<Assets<Image>>,
-    mut last: Local<Option<(Option<std::path::PathBuf>, f32)>>,
+    media: Res<crate::live_window::DemoMedia>,
 ) {
     if !session.options.shorts {
         return;
@@ -628,26 +627,14 @@ pub(crate) fn update_screen(
     if size.x == 0 || size.y == 0 {
         return;
     }
-    let path = &session.options.demo_screen;
-    if last.as_ref().is_none_or(|(p, _)| p != path) {
-        let image = path
-            .as_ref()
-            .and_then(|p| match super::demo_set::read_screen(p) {
-                Ok(image) => Some(image),
-                Err(e) => {
-                    warn!("Shorts demo screen: {e}");
-                    None
-                }
-            })
-            .unwrap_or_else(slofox::signs::StudioSigns::demo_preview_image);
-        let aspect = image.width() as f32 / image.height().max(1) as f32;
-        let handle = images.add(image);
-        for (mut node, _) in &mut content {
+    let Some(handle) = &media.handle else { return };
+    for (mut node, _) in &mut content {
+        if &node.image != handle {
+            info!("Shorts: demo texture changed");
             node.image = handle.clone();
         }
-        *last = Some((path.clone(), aspect));
     }
-    let aspect = last.as_ref().unwrap().1;
+    let aspect = media.aspect;
     let target = 2.0 * size.x as f32 / size.y as f32;
     for (_, mut node) in &mut content {
         node.width = percent(100.0 * (aspect / target).min(1.0));
