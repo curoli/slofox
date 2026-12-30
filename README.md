@@ -1,859 +1,108 @@
 <h1><img src="assets/studio/slofox-logo.svg" width="90" alt="Jati and Oli"> Slofox</h1>
 
-A Rust/Bevy app that renders two cartoon talk show hosts in a 3D studio.
-Host 1 reacts to ChatGPT's browser audio; host 2 reacts to your microphone.
-OBS records the app window and the two audio channels.
+**Turn a live conversation with AI into an animated video.**
 
-![Default studio with the illustrated Jati and Oli](docs/studio-preview-2026-12-29-separated-head.png)
+Slofox is an open-source virtual talk-show studio, written in Rust with Bevy.
+Jati responds to your AI conversation's audio; Oli responds to your microphone.
+Speak naturally and watch both illustrated hosts come to life in real time.
+Record the studio window and original voices with OBS Studio. No manual
+lip-sync, animation timeline, Slofox account or API key is required.
 
-## Cartoon avatars (default bundled artwork and optional local 3D models)
+![Classic Talk: Jati and Oli in the studio](docs/screenshots/classic-talk-2027-01-01.png)
 
-Slofox can load an explicitly chosen pair of local GLB head models, use the
-existing audio-driven host/head/arm animation, and switch to red and champagne
-sleeveless clothing. The illustrated avatars are the default, with the original procedural 3D
-avatars available via `--classic-avatars` or F2. The GLB models are not
-bundled: put your own compatible `jati.glb` and `oli.glb` in
-`$XDG_DATA_HOME/slofox/cartoon-models/` (default `~/.local/share/slofox/cartoon-models/`),
-or pass `--cartoon-model-dir DIRECTORY`. The loader accepts self-contained glTF
-2 binary scenes with no linked resources, cameras or lights, at most 48 MiB per
-file, at most eight embedded PNG images, eight texture instances (including
-repeated references to the same image), eight samplers, and a cumulative
-decoded texture-instance budget of 128 MiB per model. The JSON metadata is
-bounded to 256 KiB and at most 32 used materials. Rigid head models must use dense bounded
-accessors and triangle meshes; sparse accessors, morph targets, skins,
-animations and unsupported extensions are rejected. The loader caps mesh
-expansion, instancing, primitive count and the node hierarchy. Custom files
-must be regular files; validated
-bytes are snapshotted for loading, so later disk changes cannot alter them. Each requires uniquely named `EyeLeft`, `EyeRight`, `UpperLip`, `LowerLip`,
-`MouthInterior`, and `Teeth` animation pivots; optional `HairSwing` moves subtly.
-Launch with `--cartoon-avatars` or an explicit `--cartoon-model-dir` to load local models. Both must load successfully before **F2 → Cartoon 3D model (prototype)** can
-switch the appearance. Missing/invalid models leave the original avatars visible.
-The setting is session-local and can also be requested at startup:
+## Two formats, four setups
 
-```sh
-slofox --demo --clean --cartoon-avatars --portrait-preview
-```
+- **Classic (16:9):** a seated talk show for YouTube videos, interviews and tutorials.
+  Switch to Demo to bring down a large presentation screen.
+- **Shorts (9:16):** a moonlit ballroom, full-length standing hosts and automatic
+  close-ups of the active speaker. Demo gives the presentation the top half of
+  the screen and both hosts their own portrait below.
+- **Make it yours:** change the subtitle, studio date and time, show a local PNG,
+  adjust the audio response and add seasonal decorations. In Shorts, raise
+  lavender tonics together with a single key. The Moon's illumination follows the
+  selected date and time.
+- **Local by design:** Slofox processes both audio streams on your computer.
+  It neither records nor transmits audio itself, and the bundled artwork needs
+  no additional downloads.
 
-This prototype uses the existing procedural upper-body rig; head assets are
-separate. It does not change the audio routing, OBS setup or recorded audio.
-The experimental GLB files and original reference photographs are not included.
+![Classic Demo: hosts beside a presentation of Xieqi](docs/screenshots/classic-demo-2027-01-01.png)
 
-### Artwork-based 2.5D default
+| Shorts Talk | Shorts Demo |
+| :---: | :---: |
+| <img src="docs/screenshots/shorts-talk-toast-2027-01-01.png" width="300" alt="Jati and Oli toast in the moonlit ballroom"> | <img src="docs/screenshots/shorts-demo-2027-01-01.png" width="300" alt="Presentation over two host portraits"> |
 
-![Studio with the bundled Jati and Oli artwork](docs/studio-preview-2026-12-29-separated-head.png)
+## Install on Linux
 
-![Portrait with the bundled Jati and Oli artwork](docs/portrait-preview-2026-12-29-separated-head.png)
-
-The default artwork mode retains the 3D studio and audio pipeline, but uses
-bundled layered illustrated characters instead of the procedural bodies. For optional
-custom artwork, launch with `--cartoon-model-dir DIRECTORY`; the directory expects an `art.json` manifest (version 1) describing the normalized subject, face,
-idle mouth patch and speaking mouth patch (and optional normalized facial
-landmarks: forehead, image-left eye, image-right eye, nose, left/right mouth
-corners, chin, left/right cheeks) for left/front/right views of each
-host, plus PNGs named `jati-art-{left,front,right}-{idle,speech}.png`
-and the equivalent `oli` files. Bundled art uses five independent gaze illustrations per host (three original and two newly drawn intermediate keys) with 49 corresponding silhouette rows (`contour`) and internal face/neck guides (`inner_contour`), generated by `scripts/trace-cartoon-contours.py`. Custom manifests may optionally supply the previous `mid-left` and `mid-right` views for both hosts, and may supply contour guides and, optionally, inner guides consistently for all views of a host. Custom images must be regular 8-bit-or-less PNGs
-up to 4096 pixels per side with bounded total compressed and decoded sizes.
-The bundled speech textures store only the lossless mouth crops (plus an
-8-pixel filter border); the complete generated source poses remain in the
-repository for reproducibility via `scripts/pack-cartoon-patches.py`. The
-manifest speech rectangles are normalized to the actual sampled textures.
-Each view is a textured, world-space image mesh;
-the mouth is a locally blended patch and the lower face mesh moves with the jaw.
-The existing attention system chooses the gaze view; transitions align the face
-and leave the torso in place. The independent jaw/rounded/wide envelope drives
-the mouth even during a gaze transition and simultaneous speech. The artwork
-mode morphs between five independently drawn gaze key poses in real time; no intermediate key is synthesized by blending two endpoint illustrations. Corresponding
-outer and internal skin/hair/collar boundary vertices move along straight paths between keys; facial landmarks
-refine the interior of the skin band only. An alpha-correct dual-texture shader blends aligned textures, favors one sharp
-source where high-contrast details disagree and suppresses unmatched translucent
-silhouette slivers mid-turn. No optical-flow intermediate images are required. The close-to-front intermediate poses use the existing frontal speaking mouth texture in a separately calibrated patch. Roughly 0.68 seconds per quarter turn shows multiple
-intermediate frames while the mouth moves independently. It uses synchronized display
-presentation; Oli has a stronger jaw response and an independent optional
-microphone threshold (`--microphone-threshold` or F2), with a lower automatic
-artwork-mode threshold. Jati’s original mouth response is unchanged. Use
-`--demo --demo-overlap` for a synthetic, simultaneous-speech demonstration.
-`--demo --demo-gaze 0.5 --portrait-preview` freezes a fractional gaze for repeatable visual regression checks (0=left, 1=front, 2=right); speech still animates independently.
-This is a limited-angle 2.5D implementation, not a fully rigged 3D replacement.
-The bundled artwork has independent forearm articulation (see below); custom artwork retains the unlayered renderer because its masks and rig are not known.
-Artwork mode is mutually exclusive with the GLB model mode. Disable or re-enable it with **F2 → Cartoon artwork (2.5D)**. Launch normally or explicitly with:
+Slofox currently supports live audio capture on Linux with PipeWire and a
+Vulkan-capable graphics driver (including Mesa). Install Rust 1.95 or newer,
+Git and OBS Studio. On Debian 13, for example:
 
 ```sh
-slofox --demo --clean
+sudo apt install git build-essential libwayland-client0 libxkbcommon0 mesa-vulkan-drivers pipewire-bin pavucontrol obs-studio
 ```
 
-The generated Jati and Oli illustrations are embedded in the binary and
-licensed under MIT OR Apache-2.0, like Slofox. Original reference photographs
-and the experimental personal GLB models are not distributed.
-For a side-by-side installation, set `SLOFOX_TUNING_DIR` to a separate local
-directory to load and save its `tuning.json` independently of the stable app.
-
-## Christmas studio (optional)
-
-In **F2 Settings**, click **Christmas decorations** to switch on a festive
-studio immediately, or launch with `--christmas`:
+Build and install the current version shown here from the repository:
 
 ```sh
-./target/release/slofox --demo --clean --christmas
+git clone https://github.com/curoli/slofox.git
+cd slofox
+cargo install --path . --locked -j 2
 ```
 
-A star-topped fir with ornaments and warmer lights replaces the floor plant,
-with ribboned gifts underneath; an Advent wreath with four candles sits on
-the bookshelf. Warm strings flank the title sign, the two pictures show a
-snowy forest and cabin, and a plate of Christmas biscuits replaces the
-ordinary desk accessories. Turn the switch off to restore the normal set.
-The theme defaults to off, is session-only (not part of **Save tuning**),
-and requires no extra assets, network, audio device or recording setup.
-Close the menu before recording, as usual.
+The initial Bevy build takes several minutes. Make sure Cargo's binary directory
+(usually `~/.cargo/bin`) is on your `PATH`. [GitHub Releases](https://github.com/curoli/slofox/releases)
+also offers Linux binaries; consult the release date for which features are included.
 
-![Front camera with the Christmas studio](docs/studio-preview-2026-12-24-christmas.png)
-
-![Portrait view with winter pictures and lights](docs/portrait-preview-2026-12-24-christmas.png)
-
-## Layered avatars (default)
-
-The bundled illustrated avatars now use independent layers by default.
-The former `--layered-avatars` opt-in remains accepted for compatibility.
-Each bundled gaze drawing is partitioned into
-five exclusive semantic masks rendered as separate artwork entities: rear hair
-and ears, neck/torso/upper arms, face/front hair, and the two forearms.
-The independently registered mouth texture makes the sixth layer; it is
-composited directly on the face mesh rather than on a separate surface.
-
-The original gaze artwork remains unchanged. The frontal semantic maps use
-native image resolution to retain small finger and nail contours. A separate
-underpaint texture and overlapping torso mask extend only the small garment
-areas concealed by the forearms and the lower cut edge. The body and each forearm have independent meshes with matching, fixed
-elbow attachment points; a narrow overlapping skin mask at the fixed
-proximal cut hides rasterization seams. The underpaint does not supply
-arbitrary hidden hair or anatomy. The garment mesh is invariant under
-either hand gesture.
-Each forearm bends independently with a slow audio-driven envelope and an
-anchored elbow. Its own mesh places the sampled
-distal hand points on the tabletop in world space at rest (3 mm clearance
-for rendering), and raises only the gesturing hand according to its drive.
-The correction is a rigid distal translation in both directions, without
-dragging the cut-off garment onto the desk. The torso stays
-behind the edge and retains its frontal shape and texture through head turns.
-For the sixth layer, six tightly masked speaking textures exclude extraneous
-cheek and hair pixels. A source-registered inpainted skin patch suppresses
-the original resting lips, including their corners, and the active lip
-texture is mapped into that same face UV coordinate system. Both source
-gaze expressions are composited before the gaze blend. The upper lip and nose remain anchored while the lower jaw moves across its full visible width,
-with the greatest travel at the chin and progressively less toward the jaw joints.
-The mouth texture expands only below the upper-lip seam,
-scaling the opening without stretching the lower lip itself. The face mesh
-and lip texture remain registered, so lips cannot detach as a separate
-surface. The complete closed-to-speaking expression finishes its short
-75 ms transition instead of pausing on an intermediate blend. A live gaze turn reaches its authored endpoint
-before accepting another target; the full left-to-right transition lasts
-under a second. Forearm displacement is evaluated along the elbow-to-wrist
-axis, with the same displacement across each cross-section; distal hands
-use a rigid translation with a fixed, overlapping elbow join. All desk geometry is unchanged. The layered rig is intentionally
-limited to small seated gestures; larger movements will need completed hidden
-artwork and more articulated parts. Some local texture stretching and existing
-gaze morph artifacts can still occur.
-
-Use `slofox --demo` to try synthetic conversation without
-opening audio devices; `--demo-gaze 1 --demo-gesture 0|1|2` holds frontal gaze
-and resting, image-left, or image-right arm gesture respectively. Combine
-with `--demo-overlap` for concurrent mouth and gesture animation (legacy
-body rig; currently hidden by the unified seated body), or use
-`--demo-jaw 0.85` to hold both mouths open for a reproducible visual check.
-Regenerate the authored label maps and garment underpaint with `python3 scripts/trace-cartoon-layers.py`
-and lip-only alpha textures plus neutral-mouth patches with
-`python3 scripts/pack-layered-mouths.py` (requires Pillow, NumPy and OpenCV). They are compact semantic assets, not source photos.
-The layered rig uses only the bundled artwork and does not apply masks
-to external models.
-
-![Layered avatars seated behind the tabletop](docs/studio-preview-2026-12-29-separated-head.png)
-
-![Layered avatars with a wide mouth opening and stationary upper lip](docs/portrait-jaw-preview-2026-12-29-separated-head.png)
-
-## Prototype
-
-The framed host logo uses the same illustrated portraits as the default avatars.
-The self-contained SVG is shared with the README and the Five Rays project page;
-the studio uses its PNG export. Regenerate both from the bundled frontal
-artwork with `python3 scripts/build-host-logo.py` (requires Inkscape, Pillow and NumPy).
-
-- Physical studio signs show "AI Talks with Jati & Oli", the configurable subtitle
-  "An AI and a human talk about AI and humans", a glowing red "On Air" sign,
-  a wall calendar and a discreet "Powered by Slofox" desk plaque.
-  The calendar defaults to the local date at startup; its German month, weekday,
-  day and year are derived from that date automatically.
-  The title, subtitle and illuminated sign are mounted on the back wall,
-  not overlaid on the camera image. They follow perspective and occlusion naturally.
-  They are independent of the diagnostics panel and `--clean`.
-  Two framed landscapes, a filled bookshelf and a floor plant decorate the 3D
-  set; a book, handwritten-style notes and a pencil cup furnish the desk.
-- Two lightweight, procedural 3D upper-body avatars inspired by the supplied
-  portraits, with smoothly sculpted cheeks/jaws, recessed almond-shaped eyes
-  with blinking eyelids, individual brows and nose profiles, and smiles:
-  voluminous black hair loosely gathered into a ponytail, a higher hairline
-  without loose face-framing strands and a strapless
-  orange/navy patterned top for host 1;
-  swept-back, chin-length wavy brown hair with lighter strands but no drawn part, a broader
-  forehead and firmer jaw for host 2. He sits slightly taller with broader
-  shoulders and stronger arms, wearing a short-sleeved patchwork shirt in
-  teal, burgundy, ochre, navy and cream, with small printed ornaments.
-  The shirt has a clean open neckline without protruding collar pieces.
-  Side and rear hair locks taper into the scalp cap without flat, exposed root edges.
-  Lower upper arms and forearms remain bare; both hosts keep the desk at navel height.
-  Both hosts close their lips at rest. Speech independently controls mouth
-  opening and lip shapes; teeth are hidden in pauses and kept subtle when speaking.
-  The upper lips follow the opening's curved outline as the jaw moves, instead
-  of keeping a fixed smile curve with raised tips.
-  Individual lip contours, separate tooth crowns and fine crown-hair strands
-  add detail without photo textures.
-  Neck, shoulders and arms share one smooth, connected skin surface rather
-  than intersecting ellipsoids, with tapered forearms and a broader shoulder
-  profile for host 2. Five-joint GPU skinning blends shoulder gestures into
-  the torso without opening gaps; the surface is generated only at startup.
-  Shoulder lifts rotate about the base of the neck and carry the whole upper
-  shoulder edge upward, more strongly outside than inside. Smooth clavicle
-  weights preserve the neck and chest shape; clothing follows the same rig.
-  Higher armpits and continuously tapered upper arms avoid a low shoulder web
-  and midpoint bulges; slimmer elbow transitions avoid rounded joint knobs.
-  Analytic convex shoulder envelopes create a continuously descending outline
-  with no reversal of curvature, rather than smoothing a rippled outline.
-  The rounded envelopes join the torso to the tapered upper arms, with a
-  localized lower transition that preserves the higher armpits. Surface
-  generation remains cached at startup, with no per-frame remeshing.
-  The neck root tapers without an added collar-like bulge, and the full torso
-  contour is retained below the armpits rather than pinched by the shoulder patch.
-  Heads and upper necks sit 25 mm lower, retaining their original overlap.
-  Local filtering softens the front shoulder surfaces without changing the
-  convex top outline, underarm clearance or torso width.
-  Host 1's chest has
-  two rounded, hemisphere-like contours with a central valley, shared by skin
-  and top. The shoulder-to-chest gap equals the height of the rounded chest
-  contours (excluding the soft blending rim). Her top follows the upper edge
-  of both chest contours, including the soft blending rim; the rest of its
-  side and back neckline stays unchanged.
-- Independent audio-driven mouth opening and vowel-like lip shapes, with a
-  noise threshold and smooth transitions. Local spectral/formant analysis approximates
-  open A, wide E/I and rounded O/U shapes; it is not phoneme recognition.
-- Blinking, breathing, head turns, leaning and calm speech-dependent hand gestures.
-  Host 1 is left-handed and host 2 right-handed. A slow repertoire alternates
-  between asymmetric rests, dominant-hand circles with the other hand resting,
-  and approximately symmetric two-handed gestures. Palms can face the speaker,
-  upward or toward each other; relaxed fingers curl slightly, and resting hands
-  can lie flat or rest on their side with the thumb up.
-  Two-second eased transitions and a smoothed speech envelope keep the hands
-  from snapping or pumping with individual syllables. During silence, small
-  occasional shifts vary their tabletop positions instead of mirroring both arms.
-  Flatter palms and approximately palm-length fingers with continuous rounded
-  shafts avoid pinched joints; the middle fingers are slightly longer than the others.
-  Fingers have three phalanges, with rounded bends at the middle and end joints
-  rather than merely tilting at their base. Joint transitions keep their thickness.
-  The thumb follows one continuous tapered curve, with matching positions and
-  normals across its joint. Hand bounds include these curved surfaces.
-  Both hosts occasionally glance toward each other, with stronger, longer turns
-  while listening to the other voice. Smooth transitions, short speech-gap
-  tolerance and periodic forward-facing breaks avoid abrupt turns or staring.
-  Their glance schedules differ, and their existing nods and head tilts remain.
-  Arms, hands and fingers stay above the desk surface during these movements
-  using a lightweight geometric constraint over arm-surface vertices and hand
-  bounds, including the animated wrist turns and finger curls, without a physics engine.
-  Both hosts sit far enough back for their scaled torso and clothing to stay
-  behind the desk edge during leaning and breathing, while their hands still
-  reach the tabletop.
-  Both hosts sit higher, with the desk at navel height and their upper arms
-  hanging down into a relaxed, bent-elbow posture.
-- A shared desk, studio lighting, microphones and one fixed frontal
-  camera. Rendering starts at 1280 × 720 with a 30 fps target.
-  The rounded tabletop and inset apron are closed meshes, avoiding overlapping
-  coplanar cube/cylinder surfaces and flickering at the front seam.
-- A diagnostic overlay showing both audio levels and capture status, which can
-  be hidden for recording. Rendering continues while the browser has focus.
-- A silent demo mode that does not access the microphone or browser audio.
-  `--portrait-preview` frames the faces closely for reference comparison.
-
-The avatars are initial stylized interpretations, not detailed likenesses.
-Their geometry is generated locally; no portrait files or external art assets
-are bundled. Clothing patterns are vertex colors on the garment meshes, not
-floating ornaments or large textures. Live audio capture currently requires Linux and PipeWire.
-The renderer and demo use Bevy's platform-independent APIs; Windows/macOS
-builds and audio backends have not been tested yet.
-
-### Authored head geometry
-
-Each head now has its own hand-authored control cage in
-`assets/avatars/host-1-head.json` and `assets/avatars/host-2-head.json`.
-These are manual, reference-guided interpretations, not scans or a claim of
-exact likeness. The first head has fuller oval cheeks and a broader smile;
-the second has a longer face, higher forehead and stronger nose bridge.
-The nose is part of the closed head surface rather than a separate overlay.
-Both skulls have rounded, ear-centered profiles: measured along head depth, the
-distance from the ear centers to the back of the skull matches the distance to
-the central forehead (not the nose tip). Ear positions remain unchanged. This
-replaces the earlier minimum-depth-versus-width rule. Host 1 has a thicker,
-roughly 3 cm scalp-hair layer that partially covers the ears while leaving their
-outer portions visible. Crown highlights and ponytail follow that hair volume.
-Eyes, brows and animated lips are positioned from that same surface.
-The upper tooth row grows downward from a fixed gumline and stays between
-the shallow mouth cavity and lips, including rounded and wide mouth shapes.
-
-Each section stores `[height, half_width, back_depth, front_depths]` in local
-head coordinates. `lateral_coordinates` specifies the normalized horizontal
-positions of the front depths, from the center to the temple. Smooth interpolation
-preserves continuous surface slopes between authored landmarks. The data is
-embedded at compile time, so editing it requires rebuilding but running the app
-does not depend on the working directory or a network connection.
-
-For a close comparison without audio capture:
+Try both formats **without opening any audio devices**:
 
 ```sh
-cargo run --locked -- --demo --clean --portrait-preview
+slofox --demo --clean          # Classic
+slofox --shorts --demo --clean # Shorts
 ```
 
-![Default portrait view with Jati and Oli](docs/portrait-preview-2026-12-29-separated-head.png)
+## Record your first conversation
 
-Set the wall subtitle, studio date and local time with startup options, for example:
+1. Start `slofox` for Classic or `slofox --shorts` for Shorts (without `--demo`).
+2. Open a voice conversation and let the AI speak. Use headphones to separate
+   its output from your microphone.
+3. Press **F3**, refresh the sources, select the exact playback stream and your
+   microphone, then click **Prepare recording**. Check that the two meters
+   respond independently.
+4. In OBS, set the canvas/output to 1280 × 720 or 720 × 1280, capture the Slofox
+   window, and add the `Slofox Browser` output and the selected microphone.
+   Make a short test recording before starting your real video.
+5. Close the setup panels, hide diagnostics with **H**, and start recording in
+   OBS. When finished, stop OBS and use **F3 → Stop / Cancel**.
 
-```sh
-cargo run --locked -- --demo --subtitle "Sonderausgabe" --calendar-date 2026-10-17
-cargo run --locked -- --shorts --demo --calendar-date 2027-01-01 --calendar-time 00:00
-```
+See the [recording guide](docs/recording.md) for precise PipeWire/OBS setup,
+separate audio tracks, synchronization and troubleshooting.
 
-Omit `--calendar-date` and `--calendar-time` to use the computer's local date
-and time at startup (the studio timestamp remains fixed for the session).
-Dates must be valid `YYYY-MM-DD` values, and times must be `HH:MM` (24-hour
-local clock). Both are shown, even when automatic, in F2 as **Studio date**
-and **Studio time**; editing one preserves the other. Blank resets the
-respective setting to the current local date/time. A skipped local time
-during the spring DST transition is rejected; for the repeated hour in
-autumn the earlier occurrence is selected. Use `--subtitle ""` for no subtitle.
-Long subtitles are automatically scaled to fit the physical sign.
-
-Title and calendar textures are generated directly in Rust at startup using
-the bundled DejaVu Sans Bold font (see `assets/studio/FONT-LICENSE.txt`);
-no external fonts or scripts are needed. To regenerate
-only the static On Air and credit textures, run
-`python3 scripts/render-studio-signs.py` with Pillow installed. The default
-font is the bundled DejaVu Sans Bold; `--font /path/to/font.ttf` selects another font.
-Python and Pillow are not required to build or run the app.
-
-## Build and demo
-
-Requires Rust 1.95 or newer and a Vulkan-capable GPU/driver on Linux. The
-initial build downloads and compiles Bevy and can take several minutes.
-
-On Debian 13 with GNOME/Wayland, install the runtime and build tools if missing:
-
-```sh
-sudo apt install build-essential libwayland-client0 libxkbcommon0 mesa-vulkan-drivers pipewire-bin pavucontrol obs-studio
-cargo run --locked -- --demo
-```
-
-For recording, use an optimized build:
-
-```sh
-cargo build --release --locked -j 2
-./target/release/slofox --demo --clean
-```
-
-Wayland libraries are loaded dynamically, so Wayland development packages are
-not needed. X11 support is also enabled. All animation is computed locally;
-Slofox does not connect to ChatGPT, need an API key, send audio anywhere, or
-save audio files.
-
-## Prepare a recording in Slofox (Linux/PipeWire)
-
-Launch without audio-source routing arguments:
-
-```sh
-./target/release/slofox
-```
-
-The studio opens idle, not prepared, without starting either capture process or
-requiring the browser-audio script. `--demo` remains synthetic and cannot open
-live audio. Open **F3** (or **Recording setup** in F2):
-
-1. Start a ChatGPT voice session in Firefox, another browser, or the desktop
-   app, and let it speak. Click **Refresh sources** in Slofox. Playback streams
-   are offered by their exact application/media title and, when available, binary.
-   Select the active ChatGPT stream with **Choose next playback stream**. Slofox
-   does not guess which browser tab/app is ChatGPT. If identical streams make
-   the choice ambiguous, close the unrelated session and refresh.
-2. Select your microphone with **Choose next microphone**. These choices do not
-   open devices. Prefer headphones to keep ChatGPT's voice out of your mic.
-3. Click **Prepare recording**. Slofox creates the dedicated `Slofox Browser`
-   virtual output if needed, forwards it to the listening output that was the
-   default before preparation, and starts its two independent local capture
-   processes. The exact selected playback stream is routed there, including a
-   recreated stream with the same identity. Other applications are never moved.
-   An already running compatible legacy loopback is borrowed and never killed.
-4. Check **both** RMS meters: only Jati should react to ChatGPT and only Oli to
-   your microphone. Wait for the routing and capture statuses to be live. If
-   the source disappears, changes title, becomes ambiguous, or the selected
-   microphone disconnects, don't record until resolved. Stop and refresh/reselect
-   when necessary. The app does not silently capture a different microphone.
-   If a user manually moves the selected playback elsewhere, Slofox respects
-   that change; if another stream uses the dedicated sink, resolve the conflict
-   before recording. Slofox cannot prevent other apps from being manually
-   connected to the dedicated sink in the operating system.
-5. Close the setup and settings panels (F3 / F2), hide diagnostics with H, and
-   start recording deliberately in OBS. Stop the OBS recording first, then
-   return to F3 and click **Stop / Cancel**. Slofox stops its own capture and
-   restores the selected stream to its previously verified output where safe;
-   if the prior device disappeared it reports the problem instead of guessing.
-   Closing the app also releases owned capture and loopback resources.
-
-This setup works with any uniquely identifiable PipeWire playback stream; the
-actual desktop-app identity is discovered on the machine, not hardcoded. If
-headphones/default output change mid-session, Stop and Prepare again. A separate
-OBS profile/collection can use the dedicated PulseAudio output monitor
-`slofox_browser.monitor` and the same microphone chosen in Slofox; see below.
-OBS is not started or controlled automatically.
-If you already created the separate OBS profile and collection named
-`Slofox Recording`, open it only after preparation with:
-
-```sh
-obs --collection 'Slofox Recording' --profile 'Slofox Recording'
-```
-
-On Wayland, select the Slofox window in the first-use sharing dialog. Start and
-stop the OBS recording yourself; no OBS recording action is automated.
-
-### Legacy manual-script/CLI workflow
-
-The existing explicit CLI audio options keep their prior behavior: specifying
-`--browser`, `--route-browser-tab`, `--browser-application` or `--microphone`
-starts the manual live-capture path unless `--demo` is set. Use this path with
-an existing sink (e.g. the companion script).
-
-1. Create a temporary, dedicated browser output in a separate terminal:
-
-   ```sh
-   bash scripts/browser-audio.sh
-   ```
-
-   Keep it running. Its playback side forwards browser audio to your current
-   default output, so you can still hear ChatGPT. Prefer headphones to keep
-   ChatGPT's voice out of the microphone.
-
-2. Play ChatGPT audio in Firefox or Chrome. Open `pavucontrol`, then in
-   **Playback** change that browser's output to **Slofox Browser**. This routes
-   that browser's playback streams, not just one tab; keep other browser audio
-   quiet during recording. The script does not change your default output or
-   automatically move any existing streams.
-
-3. List available inputs and outputs:
-
-   ```sh
-   ./target/release/slofox --list-devices
-   ```
-
-4. Start the studio:
-
-   ```sh
-   ./target/release/slofox --browser slofox_browser --microphone auto
-   ```
-
-   `auto` uses the default microphone. To select another one, pass its
-   `node.name` or `object.serial` from the device list. For host 1, select an
-   output sink; Slofox captures its monitor ports. Using the dedicated browser
-   sink prevents unrelated desktop sounds from driving that avatar.
-
-5. Speak and play ChatGPT audio separately. Check that only the corresponding
-   host's meter and mouth respond. Both channels can also animate simultaneously.
-   Press **H** to hide diagnostics once the levels look right.
-
-6. Quit Slofox with **Esc**, then stop the routing script with **Ctrl+C**. The
-   temporary sink disappears. If needed, select your normal browser output
-   again in `pavucontrol`.
-
-Slofox starts two `pw-record` subprocesses and reads raw mono float audio at
-48 kHz in 10 ms blocks. The processes are stopped on normal app exit. Device
-selection is done at startup; after unplugging a device or restarting PipeWire,
-restart the app. Capture failures appear in diagnostics and the terminal.
-
-## Classic and vertical Shorts studio
-
-![Shorts Talk with both standing hosts](docs/shorts-talk-preview-2026-12-29-moon.png)
-
-Both aspect ratios use the same executable. Start **Classic** without
-additional mode arguments (1280 × 720, 16:9), or start **Shorts** with
-`--shorts` (720 × 1280, 9:16). Use `--shorts-width 540` for a laptop-sized
-540 × 960 window. Close and restart Slofox to change aspect ratio; F4 / D
-switches Talk and Demo within the current aspect ratio, not Classic/Shorts.
-Use **F6 / +** to enlarge the window or **F5 / -** to reduce it while keeping
-the exact aspect ratio (normally 45 × 80 pixel steps in Shorts, 80 × 45 in
-Classic). The sizes are bounded by the current monitor when reported, with
-room reserved for decorations; Classic also retains ordinary free resizing.
-The function keys work with menus open; + and - are available for text edits
-in menus. Size changes are session-local and do not alter OBS settings.
-Desktop launchers can provide one entry per mode. Stop recording before
-changing aspect ratio and use the matching OBS canvas. The two modes share the
-same speech, gaze, blink and lip animations; Shorts has new static standing
-body art with separate inward arms ready for future gesture effects. The Shorts
-background is a shared, embedded moonlit ballroom illustration (original
-AI-generated PNG) with a tall arched window and parquet floor, unchanged
-between Talk, single-speaker views and Demo. The Moon's illuminated
-fraction is calculated offline for the selected studio date and local time
-(`--calendar-date`, `--calendar-time` or **F2 → Studio date / Studio time**),
-converted to UTC using the computer's local timezone and using approximate
-solar and lunar ephemerides. Its spherical terminator shades the original disc
-without re-generating the room or moving the Moon. The bright side follows a
-stylized continuous orientation: near full Moon it
-points right when waxing, left when waning; with decreasing illumination
-it tilts downwards, reaching straight down at new Moon. Half Moon is tilted
-45 degrees. This changes only the terminator orientation, not its lit area;
-location-specific sky orientation, altitude and eclipses are not simulated.
-Changing the date or time refreshes the same background in all views immediately.
-No network call or new dependency is required.
-
-![Slofox Moon phases at selected dates and local times](docs/shorts-calendar-moon-phases-2026-12-29.png)
-
-![Shorts New Year toast at local midnight](docs/shorts-new-year-midnight-preview-2027-01-01.png)
-
-![F2 studio date and time settings](docs/shorts-studio-date-time-settings-2027-01-01.png)
-
-Astronomical references: [USNO solar coordinates](https://aa.usno.navy.mil/faq/sun_approx),
-[NASA NTRS 19890007522 Appendix H](https://ntrs.nasa.gov/api/citations/19890007522/downloads/19890007522.pdf),
-and [USNO primary phase dates](https://aa.usno.navy.mil/calculated/moon/phases?date=2026-12-01&format=p&nump=8).
-
-- Talk starts in the full-length two-host view. After around 0.65 seconds
-  of sole-speaker activity, it cuts to that speaker's close-up. While the
-  same person continues, it alternates between approximately five seconds
-  of close-up and 1.8 seconds of full-length view. Pauses shorter than 1.4
-  seconds hold the current view and suspend the cut timer, so brief word
-  gaps do not end a close-up or start one in silence. Longer silence, a
-  change of speaker or overlapping speech immediately returns to the
-  full-length view (a new speaker has their own onset timer). The input
-  activity is independent of the animated jaw position.
-- **F4 / D** (or **F2 → Studio layout**) switches to Demo. The top half is
-  reserved for the local demo PNG, fitted without stretching; each bottom
-  quarter is a separate, fixed portrait view of one host. The automatic
-  director is disabled in Demo. **F2 → Shorts host gap** changes the separation
-  in Talk; `--shorts-gap` sets its initial value (0–0.30). This setting is
-  session-local. **F3** opens the same recording setup as Classic, with
-  a scrollable portrait layout. Close the menu before using **H** to show
-  or hide diagnostics. **F4** can switch Talk/Demo even while a menu is open.
-- **T / F7** toggles the lavender tonic effect for both standing hosts.
-  Only the inward arm material on each existing host is swapped; the alternate
-  arm holds a stemmed glass with lavender tonic, lemon, ice, a straw and
-  rosemary. The hosts raise their drinks side by side as if about to toast.
-  This pose is calibrated for the default Shorts gap (0.06); at smaller
-  gaps the glasses can overlap and at larger gaps they move apart.
-  The full glasses are visible in the wide Talk view; the unchanged portrait
-  framing crops the outward-reaching arm and glass. The effect persists
-  through Talk, portraits and Demo and resets
-  when the app is restarted (unless launched with `--shorts-drinks`). F7 also
-  works with a menu open; T is reserved for text input inside menus.
-- The window preview is not a new OBS profile; configure a separate 9:16
-  OBS canvas if recording Shorts. No OBS settings are changed automatically.
-
-![Jati close-up](docs/shorts-jati-portrait-preview-2026-12-29-moon.png)
-![Oli close-up](docs/shorts-oli-portrait-preview-2026-12-29-moon.png)
-![Shorts Demo with fixed independent portraits](docs/shorts-demo-preview-2026-12-29-moon.png)
-
-The optional tonic pose in the actual Shorts window:
-
-![Shorts Talk with lavender tonics](docs/shorts-talk-preview-2026-12-29-moon-tonic.png)
-
-![Jati portrait crop with tonic pose](docs/shorts-jati-portrait-preview-2026-12-29-moon-tonic.png)
-![Oli portrait crop with tonic pose](docs/shorts-oli-portrait-preview-2026-12-29-moon-tonic.png)
-![Shorts Demo with tonic pose and unchanged portrait crops](docs/shorts-demo-preview-2026-12-29-moon-tonic.png)
-
-For deterministic visual inspection without any microphone or playback capture:
-
-```sh
-cargo run --locked -- --shorts --demo --shorts-view wide --clean
-cargo run --locked -- --shorts --demo --shorts-view jati --clean
-cargo run --locked -- --shorts --demo --studio-layout demo --demo-screen /path/to/image.png --clean
-```
-
-## Talk and Demo studio layouts
-
-![Demo layout, showing a Xieqi example move on the screen](docs/demo-layout-preview-2026-12-29-separated-head.png)
-
-Press **F4** or **D** (or **F2 → Studio layout**) to change between Talk and Demo.
-The single frontal camera widens first; the inward-facing office chairs and
-full-length hosts slide outward with their feet at floor level. Two fixed wall
-calendars show the same date, keeping at least one visible as the large foreground
-16:9 monitor descends without covering the hosts. Returning to Talk reverses
-this sequence. Both hosts keep their existing live
-gaze, blink, jaw and lip animation; their seated hands rest on their thighs.
-Both layouts now draw the same full-length seated body and the same inward-turned
-office chair; there is no body/arm-pose replacement during the transition. The
-source paintings remain byte-for-byte unchanged. Jati receives a skin-selective
-olive color grade at render time without changing alpha or geometry. The existing
-animated head is shared between the two layouts. Hands now rest on the thighs in
-both layouts; tabletop hand gestures are not yet transferred to the shared seated body.
-
-Load a PNG (up to 4096 × 4096, 25 MB) using **F2 → Demo monitor image**
-or `--demo-screen /path/to/image.png`. The monitor fits its aspect ratio.
-Clear the field to restore the default demo sign. This is local still-image
-display, not yet live desktop or window capture.
-
-```sh
-cargo run --locked -- --studio-layout demo --demo-screen /path/to/image.png
-cargo run --locked -- --demo --studio-layout demo --clean
-```
-
-The layout is independent of audio capture and `--demo`: F3 prepares the
-usual two audio streams, and synthetic QA never opens audio devices. The
-older `--demo --demo-setup-preview` remains a static reference;
-alternate camera flags are silently accepted for compatibility, but no
-longer select a different camera. Demo uses the bundled layered artwork.
-
-## Controls and tuning
+## Controls
 
 | Key | Action |
 | --- | --- |
-| F2 | Open/close the settings menu |
-| F3 | Open/close recording setup |
-| F4 / D | Switch Talk/Demo studio layout (F4 works over menus) |
-| F5 / - | Make the studio window smaller without changing its aspect ratio |
-| F6 / + | Make the studio window larger without changing its aspect ratio |
-| H | Show/hide the diagnostic overlay |
-| Esc | Cancel the active menu edit, close settings, or quit when settings are closed |
+| F2 | Settings (subtitle, date/time, Demo image, tuning, Christmas) |
+| F3 | Recording setup and audio-source selection |
+| F4 / D | Switch Talk and Demo |
+| F5 / −; F6 / + | Resize proportionally |
+| T / F7 | Toggle lavender tonic pose (Shorts) |
+| H | Show/hide diagnostics |
+| Esc | Cancel edit, close menu or quit |
 
-Press **F2** to open the settings menu, including while using `--clean`.
-Click a subtitle, date, time, gain, RMS threshold, mouth delay or frame-rate value,
-type a replacement and press **Enter** or **Apply edit**. Use **Tab** /
-**Shift+Tab** to move between values and **Enter** to operate toggles. An empty date uses
-today's local date; a blank time resets to the current local time. An empty subtitle hides the subtitle. Invalid entries are
-not applied: the menu uses the same validation as the command line.
-Click the mouth mode, portrait framing or diagnostics toggle to
-change it immediately. In a smaller window, scroll the menu with the mouse
-wheel to reach the action buttons, or enlarge the window. Close the menu before recording: it is drawn on the
-studio window and is hidden by default. **Escape** cancels a pending edit;
-closing the menu does not undo previously applied settings.
-
-Changes take effect in the current session. Formant normalization and terminal
-audio diagnostics apply on the next managed Prepare (or CLI restart), not while
-existing captures are running. **Save tuning** explicitly saves only numeric and
-animation settings into `~/.config/slofox/tuning.json` (or `$XDG_CONFIG_HOME`).
-The next idle managed launch loads those saved defaults; explicit CLI tuning
-values take precedence. No audio, app/media titles, selected devices, studio
-subtitle/date/time or command-only flags are saved. Without Save tuning, changes are
-session-local. Demo and legacy CLI launches keep their command-line behavior.
+Set a Christmas scene using F2, or try:
 
 ```sh
-./target/release/slofox --help
-./target/release/slofox --browser-gain 12 --microphone-gain 6 --threshold 0.012
-./target/release/slofox --browser-delay-ms 100 --microphone-delay-ms 50
-./target/release/slofox --demo --clean --seconds 12 --screenshot /tmp/slofox.png
+slofox --demo --clean --christmas --calendar-date 2026-12-24 --calendar-time 20:00
 ```
 
-Gains change mouth sensitivity, not recorded volume. The threshold is a linear
-RMS noise gate. Each input has its own bounded, timestamped analysis buffer.
-Positive delay settings postpone that host's mouth movement by up to 2000 ms;
-use OBS audio offsets when the sound needs delaying instead. The screenshot
-option captures only the app window after five seconds (or `--screenshot-after`); use a longer run when
-combining it with `--seconds`.
+![Christmas studio on 24 December 2026](docs/screenshots/classic-christmas-2026-12-24.png)
 
-`--fps` sets the frame pacing target (15–120 fps), not a guaranteed frame
-rate. Actual performance depends on the GPU, driver, OBS settings and window
-size. The diagnostic panel shows measured fps. Resize the window if a different
-resolution is needed.
+## Documentation
 
-## Record with OBS on GNOME/Wayland
+- [Studio layouts, settings and command-line options](docs/studio.md)
+- [Recording with OBS and troubleshooting](docs/recording.md)
+- [Rendering architecture and artwork](docs/architecture.md)
+- [Audio analysis and lip synchronization](docs/audio.md)
+- [Development, testing and reproducible screenshots](docs/development.md)
 
-1. Set OBS's canvas and output to **1280 × 720**, **30 fps**.
-2. Add **Screen Capture (PipeWire)** / **Window Capture (PipeWire)**, depending
-   on your OBS version, and choose the Slofox window in GNOME's sharing dialog.
-3. Add an **Audio Output Capture (PulseAudio)** source selecting **Slofox Browser**
-   (monitor `slofox_browser.monitor`; first prepare the Slofox session),
-   plus an **Audio Input Capture (PulseAudio)** source selecting the same
-   microphone as Slofox. If you select a non-default microphone in Slofox, select
-   that same device in OBS rather than Default. PipeWire's PulseAudio compatibility service exposes
-   these devices. Source labels can differ between OBS versions.
-4. Disable any duplicate global Desktop Audio/Mic sources. Disable OBS audio
-   monitoring for these sources to avoid echo or feeding audio back into capture.
-5. In Advanced Audio Properties, put both voices on the mixed track and,
-   optionally, each on its own additional track. Recording to MKV allows
-   separate audio tracks; OBS can remux the recording later.
-6. Make a short test recording with alternating speech. Adjust Slofox's
-   per-input mouth delays or OBS's per-source audio synchronization offsets
-   until sound and movement match, then hide the diagnostic overlay.
-
-Slofox outputs video through its window. OBS captures the original audio
-directly, so Slofox does not replay or mix the microphone. End-to-end OBS
-synchronization must be checked on the recording machine.
-
-## Browser avatar stays silent
-
-Firefox/Chrome may create a new audio stream when a voice session restarts.
-Moving the previous stream in `pavucontrol` does not guarantee that the new
-stream follows it. If ChatGPT is audible but its Slofox RMS stays at zero,
-check the active browser stream's destination again while ChatGPT is speaking.
-
-For automatic routing of one selected tab, first start the browser-audio script
-and ChatGPT's voice output, then run `slofox --list-devices`. The `stream` lines
-show the exact application name and media title. Start Slofox with that title:
-
-```sh
-cargo run --locked -- --route-browser-tab "Your ChatGPT conversation title"
-```
-
-The default application is `Firefox`. For Chrome, add `--browser-application`
-with its exact application name from the list. While Slofox runs, it checks
-once per second and moves matching streams to `--browser`, including newly
-created streams. Other tab titles and other applications are left alone. This
-is opt-in; ordinary startup does not change any browser routing. If multiple
-tabs share the same media title and application, they all match. If the title
-changes, restart with the new title. Routing changes use WirePlumber's
-`target.object` metadata; `pw-metadata` is included in `pipewire-bin`.
-
-Start the browser-audio script before Slofox and keep it running. If the script
-is restarted, restart Slofox too so its capture reconnects to the recreated sink.
-
-## Vowel-like mouth shapes
-
-Formant mode is enabled by default for both hosts. Launch with your usual
-audio/routing options; no extra model, API or download is needed. The demo
-cycles through open, wide and rounded shapes without capturing audio:
-
-```sh
-cargo run --locked -- --demo
-```
-
-Audio is low-pass filtered and downsampled from 48 to 12 kHz. Every 10 ms,
-the analyzer uses a 32 ms Hamming window. For voiced, harmonically rich audio,
-a small FFT compares power in three bands: 150–600 Hz, 600–1400 Hz and
-1800–3200 Hz. Relative middle-band energy drives an open shape, relative high-band
-energy a wide shape, and a low-frequency-dominated spectrum a rounded shape.
-Power ratios rather than absolute level determine colour, so quiet O/U does
-not need to produce two separately resolved LPC poles. These broad heuristics
-are approximate mouth cues, not measured or recognized individual vowels.
-
-Burg LPC also estimates the first two resonances (F1/F2).
-Resonances are extracted from the LPC poles, including close O/U formants that
-can merge into a single spectral peak. Periodicity, bandwidth and spectral
-strength checks reject uncertain frames; an estimate can be held for at most
-50 ms to bridge brief gaps.
-FFT does not unconditionally override LPC. A fresh, accepted F1/F2 pair takes
-priority when both poles have bandwidth at most 200 Hz, bandwidth/frequency
-ratio at most 0.5 and at least 2% relative spectral power. This conservative
-quality heuristic preserves clear rounded LPC vowels whose strong F2 can make
-the broad FFT middle band look A-like; it is not a calibrated probability.
-Otherwise, FFT colour is used when available. With no FFT evidence, accepted
-LPC (including the bounded 50 ms hold) remains a fallback. F1 influences jaw
-opening and F2 lip width/rounding; if neither is available, volume drives the jaw.
-Loudness still
-controls movement strength and closes the mouth below `--threshold`. Both lips,
-the mouth cavity and teeth move together with frame-rate-independent smoothing.
-Audio delays apply to volume, spectral shape and formants together.
-
-The overlay shows the mouth-driving approximate vowel group with `(spectrum)`
-or `(LPC)`, or `volume fallback`. The diagnostic log reports raw spectral and
-LPC results, frequencies and the LPC reliability flag; they may disagree.
-Capture, animation, overlay and the offline example share the same selection
-path through `Features::analyzed` and `Features::selected_shape`: raw LPC
-estimates remain available from `Analyzer::analyze`, while captured features
-contain only LPC evidence eligible for mouth selection. These are approximate
-visual cues, not recognized letters. Whispering, high-pitched voices, background
-music, consonants and noise can give uncertain or incorrect estimates. This
-version does not detect B/P/M lip closures or distinguish individual phonemes.
-
-If one voice consistently looks too open or wide, try a modest increase in
-its formant normalization scale (default 1.0; supported range 0.7–1.5):
-
-```sh
-cargo run --locked -- --browser-formant-scale 1.15 --microphone-formant-scale 1.0
-```
-
-The scales normalize spectral band frequencies and divide measured F1/F2 before
-mapping; they do not alter pitch, sound or raw diagnostic frequencies.
-Tune with sustained A, E/I and O/U sounds.
-The previous animation remains available with `--mouth-mode volume`.
-
-If O/U is consistently classified as E/I, add `--audio-diagnostics` to your
-usual live command. Once per second, stderr prints a `Slofox Microphone` and
-`Slofox Browser` line with RMS, analysis status and resonance candidates:
-`850Hz/BW150Hz/0.0010` means an 850 Hz resonance, a 150 Hz bandwidth and power
-relative to the strongest LPC spectral bin in the 150–3000 Hz range.
-The list also includes candidates
-rejected for excessive bandwidth or weak power. No samples are printed or
-saved, and normal startup does not emit these diagnostics. In demo mode no
-capture runs, so this option prints no capture diagnostics.
-
-For troubleshooting, sustain each of A, I, O and U for several seconds and
-compare the corresponding microphone lines. A weak eligible F2 now causes a
-bounded volume fallback rather than promoting a stronger F3 to F2. Candidates
-with 500–900 Hz bandwidth are admitted only if their relative power is at least
-2%; otherwise the usual 30–500 Hz bandwidth criterion applies. The selected
-F2 must have at least 1% relative power. This preserves strong broad O/U
-resonances while avoiding confident E/I labels from very weak high resonances.
-If F2 is genuinely missing or too weak, the LPC result is rejected; spectral
-colour can still animate the mouth without claiming a measured F2.
-These checks cannot reconstruct it. Diagnostics help distinguish that case
-from an incorrect mouth mapping. Gain controls
-mouth strength, not the measured formant frequencies.
-
-The general formant-to-mouth approach is described by
-[Ishi et al., Interspeech 2012](https://www.isca-archive.org/interspeech_2012/ishi12_interspeech.html).
-Slofox uses its own simplified mapping, not the paper's complete method.
-For background on Burg LPC and formant extraction, see the
-[Praat documentation](https://fon.hum.uva.nl/praat/manual/Sound__To_Formant__burg____.html).
-
-## Development
-
-To inspect a recording locally without playing it, an optional `ffmpeg`
-conversion can feed the offline analysis example:
-
-```sh
-ffmpeg -v error -i /path/to/vowels.wav -ac 1 -ar 48000 -f f32le /tmp/vowels.f32
-cargo run --locked --example analyze_audio -- /tmp/vowels.f32
-```
-
-`tests/private_vowels.rs` is an opt-in regression for the private 25-second
-A/I/O/U/loud-O reference. It uses stable intervals 0.5–3.5, 5.5–8.5,
-10.5–13.5, 16–18.5 and 20.5–23 seconds and checks both classification and
-animated mouth coefficients at original and half amplitude:
-
-```sh
-SLOFOX_VOWELS_F32=/tmp/vowels.f32 cargo test --locked --test private_vowels -- --ignored --nocapture
-```
-
-The reference recording is deliberately not distributed or committed. Ordinary
-tests do not open audio files; synthetic spectral, normalization, silence and
-delay tests remain self-contained. The synthetic 350/850 Hz, 140 Hz pitch
-regression explicitly checks conflicting raw FFT evidence, selected source,
-and smoothed mouth coefficients; a wider A/I/O matrix covers four pitches and
-two amplitudes. Passing one voice reference does not establish
-accuracy for other voices or ordinary conversational phonemes.
-
-```sh
-cargo fmt --check
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-```
-
-An optional integration test exercises real PipeWire sink capture and channel
-separation without opening the microphone or playing sound on your speakers:
-
-```sh
-cargo test --locked --test pipewire -- --ignored
-```
-
-It requires a running PipeWire session and creates two temporary null sinks
-and virtual browser/microphone nodes. It tests both sink-monitor and source capture,
-including synthetic vowel features and separation of the two inputs.
-It is skipped in the normal test suite.
-
-`src/audio.rs` separates capture, timestamped feature buffering, RMS analysis
-and the smoothed `SpeechPose`. `src/formants.rs` implements local resonance
-analysis and the vowel-like mouth mapping without additional dependencies.
-`src/studio.rs` builds the replaceable avatar geometry and stage;
-`src/main.rs` connects analysis to animation, cameras and diagnostics.
-
-Future steps include rigged glTF models with mouth blend shapes, more accurate
-phoneme-derived visemes, articulated elbow rigs, GUI device selection and native audio backends
-for other operating systems.
-
-Reference documentation: [Bevy](https://bevy.org/),
-[PipeWire loopback](https://docs.pipewire.org/page_module_loopback.html),
-[pw-cat/pw-record](https://docs.pipewire.org/page_man_pw-cat_1.html),
-[OBS window capture](https://obsproject.com/kb/window-capture-sources).
-
-## License
-
-This project is dual-licensed under the [MIT License](LICENSE-MIT) or the
-[Apache License, Version 2.0](LICENSE-APACHE), at your option.
-
-SPDX license expression: `MIT OR Apache-2.0`.
+MIT OR Apache-2.0: [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE).
