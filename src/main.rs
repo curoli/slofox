@@ -1,3 +1,4 @@
+mod live_window;
 mod recording_ui;
 mod settings;
 mod studio;
@@ -29,6 +30,7 @@ use studio::{AnimatedPart, ArmBounds, Host, PartKind, StudioCamera, UpperLipCont
 #[derive(Resource)]
 struct Session {
     options: Options,
+    live_window: live_window::LiveWindow,
     layout: studio::demo_set::LayoutMotion,
     shorts_director: studio::shorts::Director,
     readers: Vec<Reader>,
@@ -235,6 +237,7 @@ fn main() -> ExitCode {
         layout: studio::demo_set::LayoutMotion::default(),
         shorts_director: Default::default(),
         options,
+        live_window: Default::default(),
         readers,
         envelopes: Default::default(),
         poses: Default::default(),
@@ -262,6 +265,7 @@ fn main() -> ExitCode {
         .insert_resource(session)
         .insert_resource(cartoon_models)
         .init_resource::<settings::Menu>()
+        .init_resource::<live_window::DemoMedia>()
         .insert_resource(recording_ui::RecordingUi::new(legacy))
         .insert_resource(signs)
         .insert_resource(WinitSettings::continuous())
@@ -330,6 +334,7 @@ fn main() -> ExitCode {
                     update_present_mode,
                     studio::art::update,
                     studio::demo_set::update,
+                    live_window::update_media,
                     studio::demo_set::update_screen,
                     studio::shorts::update_drinks,
                     studio::shorts::update,

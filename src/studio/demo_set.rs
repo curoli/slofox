@@ -185,39 +185,31 @@ type ScreenQuery<'w, 's> = Query<
 >;
 pub(crate) fn update_screen(
     session: Res<crate::Session>,
+    media: Res<crate::live_window::DemoMedia>,
     mut surfaces: ScreenQuery,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut last_screen: Local<Option<Option<std::path::PathBuf>>>,
 ) {
-    if session.options.demo_setup_preview || session.options.shorts {
+    if session.options.demo_setup_preview || session.options.shorts || !media.is_changed() {
         return;
     }
-    let path = &session.options.demo_screen;
-    if last_screen.as_ref() != Some(path) {
-        *last_screen = Some(path.clone());
-        let image = path
-            .as_ref()
-            .and_then(|path| {
-                let result = read_screen(path);
-                if let Err(ref err) = result {
-                    eprintln!("Demo screen: {err}");
-                }
-                result.ok()
-            })
-            .unwrap_or_else(slofox::signs::StudioSigns::demo_preview_image);
-        let aspect = image.width() as f32 / image.height().max(1) as f32;
-        let screen_aspect = 16.0 / 9.0;
-        let image = images.add(image);
-        for (material, mut transform) in &mut surfaces {
-            transform.scale = Vec3::new(
-                (aspect / screen_aspect).min(1.0),
-                (screen_aspect / aspect.max(0.001)).min(1.0),
-                1.0,
-            );
-            if let Some(mut m) = materials.get_mut(&material.0) {
-                m.base_color_texture = Some(image.clone());
-            }
+    let Some(image) = &media.handle else { return };
+    let aspect = media.aspect;
+    let screen_aspect = 16.0 / 9.0;
+    for (material, mut transform) in &mut surfaces {
+        let scale = Vec3::new(
+            (aspect / screen_aspect).min(1.0),
+            (screen_aspect / aspect.max(0.001)).min(1.0),
+            1.0,
+        );
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+        if materials
+            .get(&material.0)
+            .is_some_and(|m| m.base_color_texture.as_ref() != Some(image))
+            && let Some(mut m) = materials.get_mut(&material.0)
+        {
+            m.base_color_texture = Some(image.clone());
         }
     }
 }

@@ -17,8 +17,8 @@ lip-sync, animation timeline, Slofox account or API key is required.
 - **Shorts (9:16):** a moonlit ballroom, full-length standing hosts and automatic
   close-ups of the active speaker. Demo gives the presentation the top half of
   the screen and both hosts their own portrait below.
-- **Make it yours:** change the subtitle, studio date and time, show a local PNG,
-  adjust the audio response and add seasonal decorations. In Shorts, raise
+- **Make it yours:** change the subtitle, studio date and time, show a local PNG
+  or a live application window, adjust the audio response and add seasonal decorations. In Shorts, raise
   lavender tonics together with a single key. The Moon's illumination follows the
   selected date and time.
 - **Local by design:** Slofox processes both audio streams on your computer.
@@ -81,7 +81,7 @@ separate audio tracks, synchronization and troubleshooting.
 
 | Key | Action |
 | --- | --- |
-| F2 | Settings (subtitle, date/time, Demo image, tuning, Christmas) |
+| F2 | Settings (subtitle, date/time, Demo image/live window, tuning, Christmas) |
 | F3 | Recording setup and audio-source selection |
 | F4 / D | Switch Talk and Demo |
 | F5 / −; F6 / + | Resize proportionally |
