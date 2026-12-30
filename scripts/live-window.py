@@ -7,6 +7,7 @@ import os
 import struct
 import sys
 import threading
+import time
 import uuid
 
 import gi
@@ -111,19 +112,16 @@ def video_pipeline(source):
     pipeline = Gst.Pipeline.new("slofox-window-video")
     convert = Gst.ElementFactory.make("videoconvert")
     scale = Gst.ElementFactory.make("videoscale")
-    rate = Gst.ElementFactory.make("videorate")
     filt = Gst.ElementFactory.make("capsfilter")
     sink = Gst.ElementFactory.make("appsink")
-    elements = [source, convert, scale, rate, filt, sink]
+    elements = [source, convert, scale, filt, sink]
     if any(element is None for element in elements):
         raise RuntimeError("Install GStreamer PipeWire and base plugins")
-    rate.set_property("drop-only", True)
-    rate.set_property("max-rate", 30)
     # A range retains the native size/aspect where possible. Negotiate square
     # pixels and a bounded raw RGBA frame, not an encoded video stream.
     filt.set_property("caps", Gst.Caps.from_string(
         f"video/x-raw,format=RGBA,width=(int)[1,{MAX_WIDTH}],"
-        f"height=(int)[1,{MAX_HEIGHT}],framerate=(fraction)[0/1,30/1],"
+        f"height=(int)[1,{MAX_HEIGHT}],"
         "pixel-aspect-ratio=1/1"
     ))
     sink.set_property("emit-signals", True)
@@ -136,6 +134,24 @@ def video_pipeline(source):
         if not a.link(b):
             raise RuntimeError("Unable to link video pipeline")
     return pipeline, sink
+
+
+
+def limit_video_rate(pad):
+    # A compositor can repeat an unchanged frame or restart its timestamps
+    # when the source reconnects. Limit by monotonic arrival time instead of
+    # videorate/PTS, which may discard those frames for many seconds.
+    last = -1.0
+
+    def limit(_pad, _info):
+        nonlocal last
+        now = time.monotonic()
+        if now - last < 1 / 30:
+            return Gst.PadProbeReturn.DROP
+        last = now
+        return Gst.PadProbeReturn.OK
+
+    pad.add_probe(Gst.PadProbeType.BUFFER, limit)
 
 
 def capture():
@@ -203,6 +219,7 @@ def capture():
             source.set_property("target-object", str(serial))
         else:
             source.set_property("path", str(node))
+        limit_video_rate(source.get_static_pad("src"))
         pipeline, sink = video_pipeline(source)
 
         def sample_callback(element):
